@@ -55,3 +55,9 @@ codex mcp remove crm-tascloud
 
 Remove the corresponding Telos entries. Clear any remaining review in its record sheet.
 
+
+## Remote read-only MCP
+
+For the HTTPS endpoints use Python 3.11+ and Codex on the same machine as the browser. Run `python3 connect-oauth.py` here. The three consent flows run in sequence because the restricted localhost callback port is shared. This uses a separate audience per endpoint and no reusable Access token in the config file. The command checks login state only. If the local VPN bridge is already registered, keep it and set CODEX_HOME to a separate profile before running. The remote tools cannot propose reviews.
+
+Verify each CRM with workspace_status, workspace_counts and pipeline_summary. A Tasmanian Cloud ready=false response can require opening its dashboard as an owner for migration. CapTable supports workspace_status, list_scenarios, read_scenario, preview_scenario, ownership_summary and company_records. Do not paste callback URLs or tokens into chat.

@@ -107,6 +107,30 @@ test("separate hosts, migration, owner proof and read-only MCP", async () => {
 			["tascloud", "webfold"],
 		]) {
 			const base = "/api/" + brand;
+			const checkStatus = async () =>
+				JSON.parse(
+					(
+						await (
+							await send(
+								brand,
+								"/mcp",
+								{
+									jsonrpc: "2.0",
+									id: 48,
+									method: "tools/call",
+									params: { name: "workspace_status" },
+								},
+								brand + "-mcp",
+							)
+						).json()
+					).result.content[0].text,
+				);
+			if (brand === "tascloud") {
+				const first = await checkStatus();
+				assert.equal(first.ready, false);
+				assert.equal(first.authenticated, true);
+				assert.equal(first.url, "https://tascloud.example.org/tascloud");
+			}
 			assert.equal((await send(brand, base, null, other)).status, 403);
 			for (const path of [
 				"/" + other,
@@ -160,9 +184,22 @@ test("separate hosts, migration, owner proof and read-only MCP", async () => {
 			);
 			assert.deepEqual(
 				(await rpc("tools/list")).tools.map((t) => t.name),
-				["list_reviews", "read_review", "workspace_counts"],
+				[
+					"workspace_status",
+					"pipeline_summary",
+					"list_reviews",
+					"read_review",
+					"workspace_counts",
+				],
 			);
 			if (brand === "tascloud") {
+				assert.equal((await checkStatus()).ready, true);
+				const summary = await rpc("tools/call", { name: "pipeline_summary" });
+				assert.deepEqual(JSON.parse(summary.content[0].text), {
+					brand,
+					stages: [],
+					pendingActivities: 0,
+				});
 				const check = await (await send(brand, "/api/migration")).json();
 				assert.equal(check.verified, true);
 				assert.deepEqual(check.counts, {
