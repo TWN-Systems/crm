@@ -1,0 +1,16 @@
+{
+  "name": "private-crm-edge",
+  "main": "dist/worker.mjs",
+  "compatibility_date": "2026-08-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  "vars": {
+    "ACCESS_ISSUER": "https://your-team.cloudflareaccess.com",
+    "ACCESS_AUD": "replace-with-the-application-audience",
+    "CRM_HOST": "crm.example.org"
+  },
+  "routes": [{ "pattern": "crm.example.org", "custom_domain": true }],
+  "durable_objects": {"bindings": [{"name":"WORKSPACES","class_name":"Workspace"}]},
+  "migrations": [{"tag":"v1","new_sqlite_classes":["Workspace"]}],
+  "r2_buckets": [{"binding":"FILES","bucket_name":"your-private-crm-bucket"}]
+}
