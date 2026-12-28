@@ -6,7 +6,21 @@ export function page(brand, nexus) {
 </style><header><div><b>${name} &nbsp; / &nbsp; Sales</b><a href="/${brand}">CRM</a>${/^https:\/\/[a-z0-9.-]+$/.test(nexus) ? '<a href="' + nexus + '" rel="noreferrer">Nexus ↗</a>' : ""}</div></header>
 <main><h1>Sales desk</h1><div class="muted">Internal review only · Nexus owns execution · No outbound mail</div><nav></nav><div class="row"><input type="search" placeholder="Search this view" aria-label="Filter"><button id="refresh">Refresh</button></div><p id="notice" role="status"></p><div id="view">Loading your workspace…</div></main><script src="/sales.js"></script></html>`;
 }
-function desk() {
+export function projectSyncMessage(code, retryAfter) {
+	const messages = {
+		github_source_unconfigured: "The public GitHub organisation is not configured for this sales desk.",
+		github_rate_limited: "GitHub is limiting public requests. The last verified snapshot is unchanged.",
+		github_unavailable: "GitHub could not be reached. The last verified snapshot is unchanged.",
+		github_invalid_response: "GitHub's public response could not be verified. The last verified snapshot is unchanged.",
+		snapshot_write_failed: "The new snapshot could not be saved. The last verified snapshot is unchanged.",
+		sync_cooldown: "A public sync was attempted recently. The last verified snapshot is unchanged.",
+		sync_invalid_scope: "The sync request does not match this sales desk.",
+	};
+	if (!Object.hasOwn(messages,code)) return null;
+	const seconds=Number.isFinite(retryAfter)&&retryAfter>0?Math.min(86400,retryAfter):0;
+	return messages[code]+(seconds?" Try again in about "+Math.ceil(seconds/60)+" min.":"");
+}
+function desk(syncMessage) {
 	const $ = (s) => document.querySelector(s),
 		view = $("#view"),
 		notice = $("#notice"),
@@ -30,8 +44,8 @@ function desk() {
 			b.disabled = true;
 			try {
 				await f();
-			} catch {
-				notice.textContent =
+			} catch (error) {
+				notice.textContent = error?.crmMessage ||
 					"Unable to complete this action. Check the source, brand and current revision.";
 			} finally {
 				b.disabled = false;
@@ -64,7 +78,12 @@ function desk() {
 					}
 				: {},
 		);
-		if (!r.ok) throw Error("Unavailable");
+		if (!r.ok) {
+			const detail=await r.json().catch(()=>null);
+			const error=Error("Unavailable");
+			error.crmMessage=syncMessage(detail?.code,detail?.retryAfter);
+			throw error;
+		}
 		return r.json();
 	};
 	function download(value) {
@@ -197,22 +216,34 @@ function desk() {
 					);
 			}
 		} else if (tab === "Projects" || tab === "Issues & PRs") {
-			const root = "https://github.com/" + db.org;
-			btn(box, "Sync public GitHub data", async () => {
-				await api({ op: "sync" });
-				await load();
+			const root = db.org ? "https://github.com/" + db.org : null;
+			const available = db.sync?.configured !== false;
+			const sync = btn(box, "Sync public GitHub data", async () => {
+				await api({ op: "sync", brand: db.brand });
+				try {
+					await load();
+					notice.textContent = "Public GitHub snapshot saved.";
+				} catch {
+					notice.textContent = "Snapshot saved. Refresh the desk to view it.";
+				}
 			});
+			if (!available) sync.disabled=true;
+			if (db.sync?.lastAttemptAt)
+				make("small","Last manual attempt: "+new Date(db.sync.lastAttemptAt).toLocaleString(),box);
+			if (db.sync?.lastStatus === "failed")
+				make("p",syncMessage(db.sync.lastCode,0)||"The last public sync did not complete.",box);
+			if (db.sync?.nextManualAt && Date.parse(db.sync.nextManualAt)>Date.now())
+				make("small","Next manual sync: "+new Date(db.sync.nextManualAt).toLocaleString(),box);
 			if (!db.current) {
-				make(
-					"p",
-					"Awaiting first public GitHub snapshot. The project index refreshes daily.",
-					box,
-				);
-				link(box, "View organisation", root);
+				make("p",available
+					? "No verified public GitHub snapshot yet. Use Sync to request one."
+					: "No public GitHub organisation is configured for this desk.",box);
+				if(root) link(box, "View organisation", root);
 				return;
 			}
 			const c = db.current,
 				projects = c.projects;
+			if (!projects.length) make("p","The checked public index returned no repositories.",box);
 			const stars = projects.reduce((n, p) => n + p.stars, 0);
 			show(grid, "Public repositories", projects.length);
 			show(grid, "Stars", stars);
@@ -476,4 +507,4 @@ function desk() {
 				"Could not load the sales desk. Check Access and refresh."),
 	);
 }
-export const client = "(" + desk.toString() + ")()";
+export const client = "(" + desk.toString() + ")(" + projectSyncMessage.toString() + ")";

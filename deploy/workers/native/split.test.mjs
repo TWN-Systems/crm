@@ -18,7 +18,7 @@ const proof = (aud) =>
 		.setIssuedAt()
 		.setExpirationTime("5m")
 		.sign(privateKey);
-const worker = (name, brand) => ({
+const worker = (name, brand, projectMode = "normal", legacy = true) => ({
 	name,
 	routes: [name + ".example.org/*"],
 	compatibilityDate: "2026-08-01",
@@ -40,7 +40,7 @@ const worker = (name, brand) => ({
 	},
 	durableObjects: {
 		WORKSPACES: { className: "Workspace", useSQLite: true },
-		...(name === "tascloud"
+		...(name === "tascloud" && legacy
 			? {
 					LEGACY: {
 						className: "Workspace",
@@ -53,6 +53,8 @@ const worker = (name, brand) => ({
 	outboundService: async (req) => {
 		const url = new URL(req.url);
 		if (url.hostname === "api.github.com") {
+			if (url.pathname.includes("/orgs/") && projectMode === "empty") return Response.json([]);
+			if (url.pathname.includes("/orgs/") && projectMode === "rate") return Response.json({}, {status:403, headers:{"x-ratelimit-remaining":"0","retry-after":"1200"}});
 			if (url.pathname.includes("/orgs/"))
 				return Response.json([
 					{
@@ -261,6 +263,42 @@ test("separate hosts, migration, owner proof and read-only MCP", async () => {
 				-32602,
 			);
 		}
+	} finally {
+		await mf.dispose();
+	}
+});
+
+
+test("manual public project sync distinguishes empty sources and provider throttle in separate desks", async () => {
+	const mf = new Miniflare({
+		workers: [worker("webfold","webfold","empty",false),worker("tascloud","tascloud","rate",false)],
+	});
+	const send = async (brand, body) => {
+		const origin = "https://" + brand + ".example.org";
+		return mf.dispatchFetch(origin + "/api/sales", {
+			redirect:"manual",method:body?"POST":"GET",
+			headers:{origin,"content-type":"application/json","cf-access-jwt-assertion":await proof(brand),"x-crm-action":"write"},
+			body:body?JSON.stringify(body):undefined,
+		});
+	};
+	try {
+		const wrong=await send("webfold",{op:"sync",brand:"tascloud"});
+		assert.equal(wrong.status,400);
+		assert.equal((await wrong.json()).code,"sync_invalid_scope");
+		assert.equal((await send("webfold",{op:"sync",brand:"webfold"})).status,200);
+		const empty=await (await send("webfold")).json();
+		assert.equal(empty.brand,"webfold");
+		assert.deepEqual(empty.current.projects,[]);
+		assert.equal(empty.sync.lastStatus,"saved");
+		const limited=await send("tascloud",{op:"sync"});
+		assert.equal(limited.status,429);
+		assert.equal((await limited.json()).code,"github_rate_limited");
+		const failed=await (await send("tascloud")).json();
+		assert.equal(failed.brand,"tascloud");
+		assert.equal(failed.current,null);
+		assert.equal(failed.sync.lastCode,"github_rate_limited");
+		assert.equal((await (await send("tascloud",{op:"sync"})).json()).code,"sync_cooldown");
+		assert.equal((await (await send("webfold")).json()).sync.lastStatus,"saved");
 	} finally {
 		await mf.dispose();
 	}
