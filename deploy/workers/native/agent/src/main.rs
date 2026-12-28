@@ -10,6 +10,7 @@ use std::{
 struct Bridge {
     host: String,
     brand: String,
+    reads: std::sync::Mutex<std::collections::HashSet<String>>,
 }
 const DECISIONS: [&str; 6] = [
     "qualify",
@@ -45,8 +46,36 @@ fn project(task: &Value, id: &str, project: &str) -> Result<Value, ()> {
     )
 }
 
+#[cfg(unix)]
+fn read_token(path: &str) -> Result<String, ()> {
+    use std::io::Read;
+    use std::os::unix::fs::MetadataExt;
+    let path = std::path::Path::new(path);
+    let meta = path.symlink_metadata().map_err(|_| ())?;
+    if !path.is_absolute() || !meta.is_file() || meta.mode() & 0o077 != 0 || meta.nlink() != 1 {
+        return Err(());
+    }
+    let file = std::fs::File::open(path).map_err(|_| ())?;
+    let opened = file.metadata().map_err(|_| ())?;
+    if (opened.dev(), opened.ino()) != (meta.dev(), meta.ino()) || opened.mode() & 0o077 != 0 {
+        return Err(());
+    }
+    let mut value = String::new();
+    file.take(16385)
+        .read_to_string(&mut value)
+        .map_err(|_| ())?;
+    if value.len() > 16384 || value.trim().chars().any(char::is_whitespace) {
+        return Err(());
+    }
+    Ok(value.trim().to_owned())
+}
+#[cfg(not(unix))]
+fn read_token(_: &str) -> Result<String, ()> {
+    Err(())
+}
+
 impl Bridge {
-    fn nexus(&self, id: &str) -> Result<Value, ()> {
+    fn nexus(&self, id: Option<&str>) -> Result<Value, ()> {
         let get = |k: &str| {
             env::var(format!("NEXUS_{}_{}", self.brand.to_uppercase(), k)).map_err(|_| ())
         };
@@ -55,8 +84,18 @@ impl Bridge {
             return Err(());
         }
         let pid = get("PROJECT")?;
+        if pid.trim().is_empty() {
+            return Err(());
+        }
+        let token = match get("TOKEN_FILE") {
+            Ok(path) => read_token(&path)?,
+            Err(_) => get("TOKEN")?,
+        };
+        if token.trim().is_empty() {
+            return Err(());
+        }
         let mut spec: StdioSpec = serde_json::from_value(
-            json!({"url":format!("https://{host}/mcp"),"token":get("TOKEN")?,"timeout_ms":7000}),
+            json!({"url":format!("https://{host}/mcp"),"token":token,"timeout_ms":7000}),
         )
         .map_err(|_| ())?;
         spec.name = "nexus".into();
@@ -65,14 +104,25 @@ impl Bridge {
             return Err(());
         }
         session.list_tools().map_err(|_| ())?;
-        let result = session
-            .call_tool("get_task", &json!({"task_id":id}))
-            .map_err(|_| ())?;
+        let (name, params) = match id {
+            Some(task) => ("get_task", json!({"task_id":task})),
+            None => ("list_projects", json!({})),
+        };
+        let result = session.call_tool(name, &params).map_err(|_| ())?;
         if result.is_error {
             return Err(());
         }
         let task: Value = serde_json::from_str(&result.render()).map_err(|_| ())?;
-        project(&task, id, &pid)
+        match id {
+            Some(task_id) => project(&task, task_id, &pid),
+            None if task
+                .as_array()
+                .is_some_and(|ps| ps.iter().any(|p| p["id"] == pid)) =>
+            {
+                Ok(Value::Null)
+            }
+            None => Err(()),
+        }
     }
     fn request(&self, body: Value) -> Result<Value, ()> {
         let origin = format!("https://{}", self.host);
@@ -151,6 +201,16 @@ impl Handler for Bridge {
         if op == "propose" && !DECISIONS.contains(&args["decision"].as_str().unwrap_or_default()) {
             return Err(invalid());
         }
+        if let Some(key) = job.as_str() {
+            if op != "list"
+                && !self.reads.lock().map_err(|_| invalid())?.remove(key)
+                && op == "propose"
+            {
+                return Ok(ToolResult::error(
+                    "Read this review successfully in this session before proposing.",
+                ));
+            }
+        }
         let response = self.request(json!({"op":op,"job":job,"decision":args["decision"]}));
         let Ok(mut data) = response else {
             return Ok(ToolResult::error(
@@ -158,8 +218,13 @@ impl Handler for Bridge {
             ));
         };
         if op == "read" {
+            if data["job"] != *job
+                || !matches!(data.get("nexusTask"), Some(Value::Null | Value::String(_)))
+            {
+                return Err(invalid());
+            }
             if let Some(id) = data["nexusTask"].as_str() {
-                let Ok(task) = self.nexus(id) else {
+                let Ok(task) = self.nexus(Some(id)) else {
                     return Ok(ToolResult::error(
                         "Nexus read failed or project mismatch. Do not submit this review.",
                     ));
@@ -168,6 +233,11 @@ impl Handler for Bridge {
             }
             if let Some(o) = data.as_object_mut() {
                 o.remove("nexusTask");
+                let mut reads = self.reads.lock().map_err(|_| invalid())?;
+                if reads.len() >= 20 {
+                    reads.clear();
+                }
+                reads.insert(job.as_str().ok_or_else(invalid)?.to_owned());
             }
         }
         Ok(ToolResult::text(data.to_string()))
@@ -177,15 +247,37 @@ fn main() -> io::Result<()> {
     let mut args = env::args().skip(1);
     let host = args.next().unwrap_or_default();
     let brand = args.next().unwrap_or_default();
-    if !domain(&host) || !matches!(brand.as_str(), "webfold" | "tascloud") || args.next().is_some()
+    let mode = args.next();
+    if !matches!(mode.as_deref(), None | Some("--check"))
+        || !domain(&host)
+        || !matches!(brand.as_str(), "webfold" | "tascloud")
+        || args.next().is_some()
     {
-        return Err(io::Error::other("Usage: crm-review HOST webfold|tascloud"));
+        return Err(io::Error::other(
+            "Usage: crm-review HOST webfold|tascloud [--check]",
+        ));
     }
-    serve_stdio(
-        &Bridge { host, brand },
-        io::stdin().lock(),
-        io::stdout().lock(),
-    )
+    let bridge = Bridge {
+        host,
+        brand,
+        reads: Default::default(),
+    };
+    if mode.is_some() {
+        if !bridge
+            .request(json!({"op":"list"}))
+            .is_ok_and(|data| data.is_array())
+        {
+            return Err(io::Error::other(
+                "CRM review list unavailable. Check Access.",
+            ));
+        }
+        bridge.nexus(None).map_err(|_| {
+            io::Error::other("Nexus project unavailable. Check VPN and project access.")
+        })?;
+        println!("{} CRM and Nexus project visible", bridge.brand);
+        return Ok(());
+    }
+    serve_stdio(&bridge, io::stdin().lock(), io::stdout().lock())
 }
 #[cfg(test)]
 mod tests {
@@ -205,11 +297,20 @@ mod tests {
         let b = Bridge {
             host: "example.org".into(),
             brand: "webfold".into(),
+            reads: Default::default(),
         };
         assert!(b.call("send", json!({})).is_err());
         assert!(b
             .call("propose_review", json!({"decision":"send"}))
             .is_err());
+        assert!(
+            b.call(
+                "propose_review",
+                json!({"job":"12345678-1234-1234-1234-123456789012","decision":"hold"})
+            )
+            .unwrap()
+            .is_error
+        );
         assert!(!domain("user@other.invalid"));
     }
 }

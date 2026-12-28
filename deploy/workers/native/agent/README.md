@@ -2,7 +2,13 @@
 
 The local Rust bridge uses the pinned Telos conduit-mcp library for its stdio server and its Nexus HTTP client. Each process handles one fixed brand. The CRM Worker keeps the existing Access policy. It has no OpenAI or Nexus credentials.
 
-## Connect Codex
+## Managed harnesses
+
+Stage the pinned release binary through your harness deployment. Register one stdio server per brand. Set each server's own NEXUS_<BRAND>_HOST, NEXUS_<BRAND>_PROJECT and NEXUS_<BRAND>_TOKEN_FILE. On Unix the last setting names an absolute path to a private regular file with a single short-lived bearer token. Rotate by atomic replacement. The bridge reopens it for each Nexus request. Never embed the token in harness configuration. A configured file takes precedence over TOKEN.
+
+Run `crm-review crm.example.org webfold --check` and the equivalent for tascloud with their respective environment settings under the operator identity. This lists pending reviews and verifies visibility of the exact Nexus project through list_projects without printing records or writing proposals. It needs an active Access session. It does not prove task access. Test a linked review separately. A failed read or a restarted process requires a fresh successful read before proposal.
+
+## Standalone Codex development
 
 Install Rust, curl, cloudflared and Codex CLI. Run this command from this directory on the operator's computer. Replace the example hostname.
 
@@ -48,3 +54,4 @@ codex mcp remove crm-tascloud
 ```
 
 Remove the corresponding Telos entries. Clear any remaining review in its record sheet.
+
