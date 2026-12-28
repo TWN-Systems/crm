@@ -75,7 +75,7 @@ const readers = {
 };
 const writers = {
 	create_record: spec(
-		"Create one internal CRM record with a caller-generated stable UUID. A repeated UUID is a conflict, not a second record.",
+		"Create one internal CRM record with a caller-generated stable UUID. Companies require an explicit DNS domain; duplicate UUID or company domain conflicts without merging.",
 		{ kind, id, data: values },
 		["kind", "id", "data"],
 		true,
@@ -144,7 +144,7 @@ const missing = () => fail("not_found", "Active record not found.");
 const conflict = () =>
 	fail(
 		"conflict",
-		"Record changed or already exists. Read the current revision before retrying.",
+		"Record changed, UUID or company domain already exists. Review current records before retrying.",
 	);
 function projection(row) {
 	// Only the canonical editable fields. Never expose owner, actor, audit
@@ -311,6 +311,7 @@ export async function executeRecordTool(tool, args, req, env, email) {
 			}),
 			env,
 			email,
+			tool === "create_record" && args.kind === "company",
 		);
 		if (saved.status === 409) return conflict();
 		if (saved.status === 400)

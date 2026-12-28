@@ -25,3 +25,7 @@ OAuth on each protected /mcp endpoint, then the owner separately consents via
 the suitable installed MCP client. An OAuth sign-in alone does not grant the
 new record capabilities. No action is needed on real finance, mail, project
 deployment, ownership or authentication configuration for these source tests.
+
+## Company creation identity follow-up
+
+On the two-parent integrated source a46c53f9dbbadfb33bfb0ff91d6054cadb2e62c2, the new create-only company DNS identity gate ran inside the real Workspace SQLite transaction and source-bound MCP route. One actual Workerd test (2026-06-03, compatibility date 2026-06-01) passed in 152.462 ms using actual pinned jose 6.3.1 and synthetic RS256/JWKS; outbound internet was disabled. The fixture used generated enum equivalents from the pinned schema and an unused WorkOrder handoff stub; the complete production bundle was not built. It covers distinct UUIDs racing to create canonical equivalent domains (one revision 1, one conflict), case/root-dot normalization, missing/invalid domain refusal, independent brand records, pre-existing duplicate and archived domain refusal, and unchanged browser behavior (including ignoring a caller-supplied internal marker). No production data, consent, secrets, or deployment. The gate is deliberately create-only; browser writes, domain updates and imports are not globally unique and require review if they produce duplicates.

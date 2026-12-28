@@ -17,7 +17,7 @@ const baseTools = [
 	"workspace_counts",
 ];
 
-export async function exerciseRecordTools(send, seedReadOnly) {
+export async function exerciseRecordTools(send, seedReadOnly, browserWrite) {
 	const request = (method, params = {}) => ({
 		jsonrpc: "2.0",
 		id: 1,
@@ -144,6 +144,7 @@ export async function exerciseRecordTools(send, seedReadOnly) {
 		(
 			await create("company", companies[1], {
 				name: "Second synthetic company",
+				domain: "second.example.org",
 				country: "AU",
 			})
 		).revision,
@@ -153,6 +154,7 @@ export async function exerciseRecordTools(send, seedReadOnly) {
 		(
 			await create("company", companies[0], {
 				name: "First synthetic company",
+				domain: "First.Example.ORG.",
 				country: "AU",
 				description: "Fixture",
 			})
@@ -178,7 +180,7 @@ export async function exerciseRecordTools(send, seedReadOnly) {
 			await invoke("tascloud", "create_record", {
 				kind: "company",
 				id: companies[0],
-				data: { name: "Other brand synthetic" },
+				data: { name: "Other brand synthetic", domain: "first.example.org" },
 			})
 		).revision,
 		1,
@@ -323,6 +325,7 @@ export async function exerciseRecordTools(send, seedReadOnly) {
 	assert.equal(record.data.description, "Changed");
 	assert.equal(record.data.country, "AU");
 	assert.equal(record.data.name, "First synthetic company");
+	assert.equal(record.data.domain, "first.example.org");
 	assert.equal(record.revision, 2);
 	assert.ok(
 		!Object.hasOwn(record, "owner") &&
@@ -362,4 +365,40 @@ export async function exerciseRecordTools(send, seedReadOnly) {
 	const summary = await invoke("webfold", "pipeline_summary", {});
 	assert.deepEqual(summary.stages, [{ stage: "DEMO_BOOKED", count: 1 }]);
 	assert.equal(summary.pendingActivities, 1);
+
+	// Different IDs cannot race to create the same company domain. Missing
+	// identity is invalid, and identical display names do not deduplicate.
+	const race = [
+		"00000000-0000-4000-8000-000000000008",
+		"00000000-0000-4000-8000-000000000009",
+	];
+	assert.equal((await create("company", race[0], { name: "Missing" })).code, "invalid_record");
+	assert.equal((await create("company", race[0], { name: "Invalid", domain: "-bad.example.org" })).code, "invalid_record");
+	assert.equal((await create("company", race[0], { name: "Existing", domain: "FIRST.example.org." })).code, "conflict");
+	const outcomes = await Promise.all(race.map((id, n) => create("company", id, {
+		name: "First synthetic company",
+		domain: n ? "RACE.EXAMPLE.ORG." : "race.example.org",
+	})));
+	assert.equal(outcomes.filter(x => x.revision === 1).length, 1);
+	assert.equal(outcomes.filter(x => x.code === "conflict").length, 1);
+	assert.equal((await invoke("webfold", "workspace_counts", {})).counts.company, 3);
+	assert.equal((await invoke("tascloud", "workspace_counts", {})).counts.company, 1);
+
+	// Existing browser records may contain duplicates, archived domains or
+	// no domain at all. The narrower MCP admission does not migrate or merge them.
+	const legacy = [
+		"00000000-0000-4000-8000-000000000010",
+		"00000000-0000-4000-8000-000000000011",
+	];
+	for (const id of legacy) {
+		assert.equal((await browserWrite({action:"save", kind:"company", id, rev:0,
+			data:{name:"Legacy", domain:"legacy.example.org"}})).status, 200);
+	}
+	const newId="00000000-0000-4000-8000-000000000012";
+	assert.equal((await create("company", newId, {name:"New",domain:"legacy.example.org"})).code, "conflict");
+	for (const id of legacy) assert.equal((await browserWrite({action:"archive",kind:"company",id,rev:1})).status, 200);
+	assert.equal((await create("company", newId, {name:"New",domain:"legacy.example.org"})).code, "conflict");
+	// A public header cannot select the internal MCP domain admission.
+	assert.equal((await browserWrite({action:"save",kind:"company",id:newId,rev:0,
+		data:{name:"Browser without domain"}})).status, 200);
 }

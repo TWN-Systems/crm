@@ -93,8 +93,18 @@ test("actual Worker CRM records MCP: brand/audience/write mode, CAS, tasks and n
 		});
 		assert.equal(res.status, 200);
 	};
+	const browserWrite = async (body) => {
+		const origin = "https://webfold.example.org";
+		return mf.dispatchFetch(origin + "/api/webfold", {
+			method:"POST",
+			headers:{origin,"content-type":"application/json","x-crm-action":"write",
+				"x-crm-unique-company-domain":"1",
+				"cf-access-jwt-assertion":await proof("webfold")},
+			body:JSON.stringify(body),
+		});
+	};
 	try {
-		await exerciseRecordTools(send, seed);
+		await exerciseRecordTools(send, seed, browserWrite);
 	} finally {
 		await mf.dispose();
 	}

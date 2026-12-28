@@ -19,6 +19,18 @@ const text = (s, n = 160) => {
   guard(typeof s === "string" && s.length <= n && !s.includes("\0"));
   return s.trim();
 };
+// Explicit company DNS identity, not inferred from a display name or website.
+// Do not collapse different subdomains or assume registrable-domain ownership.
+function canonicalCompanyDomain(value) {
+  if (typeof value !== "string") return null;
+  const domain = value.trim().toLowerCase().replace(/\.$/, "");
+  if (!domain || domain.length > 180 ||
+      !/^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(domain) ||
+      !/[a-z]/.test(domain.split(".").at(-1)) ||
+      domain.split(".").some(label => label.length > 63 ||
+        label.startsWith("-") || label.endsWith("-"))) return null;
+  return domain;
+}
 const validate = (kind, data) => {
   guard(
     kinds.includes(kind) &&
@@ -127,7 +139,9 @@ export class Workspace {
       actor,
     );
   }
-  save(input, actor) {
+  save(input, actor, uniqueCompanyDomain = false) {
+    if (uniqueCompanyDomain)
+      guard(input.action === "save" && input.kind === "company" && input.rev === 0);
     if(input.action==="workspace"){
       const name=text(input.name,100),website=text(input.website,180).replace(/^https:\/\//i,"").replace(/\/$/,"").toLowerCase();
       guard(name && /^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(website),400,"Enter a workspace name and website domain");
@@ -195,6 +209,20 @@ export class Workspace {
           "Workspace record limit reached",
         );
       const row = validate(kind, input.data);
+      if (uniqueCompanyDomain) {
+        guard(!prior, 409, "Record already exists");
+        const domain = canonicalCompanyDomain(row.domain);
+        guard(domain, 400, "An explicit company DNS domain is required");
+        // Runs inside the same transaction as insertion and audit. Include
+        // archived rows and pre-existing duplicate rows; never pick a winner.
+        // The existing workspace cap bounds this scan.
+        const existing = this.rows(
+          "SELECT json_extract(data,'$.domain') AS domain FROM records WHERE kind='company'"
+        );
+        guard(!existing.some(item => canonicalCompanyDomain(item.domain) === domain),
+          409, "Company domain already exists; review existing records");
+        row.domain = domain;
+      }
       this.links(row);
       if (kind === "deal") {
         const prev = prior && JSON.parse(prior.data);
@@ -381,7 +409,8 @@ export class Workspace {
       );
       const input = JSON.parse(await (await read(req, 24576)).text());
       guard(input && typeof input === "object");
-      return this.store.transactionSync(() => this.save(input, actor));
+      const uniqueCompanyDomain = req.headers.get("x-crm-unique-company-domain") === "1";
+      return this.store.transactionSync(() => this.save(input, actor, uniqueCompanyDomain));
     } catch (e) {
       if (e instanceof Response) return e;
       if (e instanceof SyntaxError) return json({ error: "Invalid JSON" }, 400);
@@ -426,7 +455,7 @@ export async function authorize(req, env) {
     return null;
   }
 }
-export async function route(req, env, user) {
+export async function route(req, env, user, uniqueCompanyDomain = false) {
   const u = new URL(req.url);
   if (!user || u.origin !== "https://" + env.CRM_HOST)
     return new Response("Access required", { status: 403 });
@@ -442,6 +471,8 @@ export async function route(req, env, user) {
   )
     return new Response(null, { status: 403 });
   const headers = new Headers({ "x-crm-actor": user });
+  // Internal MCP option only. Public request headers are never forwarded.
+  if (uniqueCompanyDomain) headers.set("x-crm-unique-company-domain", "1");
   for (const k of ["content-type", "x-record", "x-name"])
     if (req.headers.has(k)) headers.set(k, req.headers.get(k));
   if (env.LEGACY && env.snapshotProof)

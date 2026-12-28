@@ -55,7 +55,13 @@ use the actual existing Workspace transaction, field validation, linkage
 checks, actor attribution and revision CAS. Lists return at most 25 active
 records ordered by ID, with the next cursor; the read projection excludes
 owner, audit history and file/review metadata. Create requires a caller-stable
-UUID; repeating it conflicts rather than creating a duplicate. Update requires
+UUID; repeating it conflicts rather than creating a duplicate. A new MCP company
+also requires its explicit ASCII DNS domain. The same workspace transaction
+canonicalizes case and a trailing root dot, refuses any existing company-domain
+match (including archived records), then inserts and audits. It does not infer
+identity from company names or website URLs, merge records, or alter legacy
+browser writes. Domain edits and imports retain their previous semantics.
+Update requires
 the last read revision and patches only supplied editable fields. Re-read after
 a conflict or unverified write receipt. Archive/restore, tenant or owner
 mutation, mailbox, attachment contents, sending, financial settlement and
