@@ -67,6 +67,8 @@ test("Original tables and dashboard read isolated SQLite records through Rust", 
 		0,
 	);
 	const detail = (await query("companies.byId", { id: co.id })).result.data;
+	assert.deepEqual(detail.fields, []);
+	assert.equal(detail.enrichmentStatus, "SKIPPED");
 	assert.equal(detail.contacts.length, 1);
 	assert.equal(detail.deals[0].amountCents, 1529);
 	assert.equal(
@@ -89,4 +91,19 @@ test("Original tables and dashboard read isolated SQLite records through Rust", 
 			)
 		).error,
 	);
+});
+test("Both original workspaces serve protected Next.js pages", async () => {
+	for (const brand of ["webfold", "tascloud"]) {
+		for (const path of ["", "/companies", "/contacts", "/deals"]) {
+			const r = await send("/" + brand + path);
+			assert.equal(r.status, 200);
+			const html = await r.text();
+			const nonce = r.headers
+				.get("content-security-policy")
+				.match(/'nonce-([^']+)'/)[1];
+			assert.ok(html.includes('<script nonce="' + nonce + '"'));
+			assert.match(html, /_next\/static/);
+			assert.equal(r.headers.get("cache-control"), "private, no-store");
+		}
+	}
 });

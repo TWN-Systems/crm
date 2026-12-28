@@ -24,6 +24,8 @@ fn cents(amount: &str) -> Option<i64> {
 
 fn project(record: &V) -> V {
     let mut row = record["data"].clone();
+    row["enrichmentStatus"] = json!("SKIPPED");
+    row["queued"] = json!(false);
     for (k,v) in json!({"id":record["id"],"owner":user(&record["owner"]),"ownerId":record["owner"],"createdAt":record["createdAt"],"updatedAt":record["updated"],"fields":{},"contacts":[],"deals":[],"stageHistory":[],"activities":[],"lastActivityAt":null,"archivedAt":null,"contactCount":0,"openDealCount":0}).as_object().unwrap(){row[k]=v.clone()}
     if record["archived"] == 1 {
         row["archivedAt"] = record["updated"].clone()
@@ -58,7 +60,7 @@ fn handle(ctx: &V) -> Result<V, &'static str> {
     let (resource, method) = path.split_once('.').ok_or("Invalid procedure")?;
     if ctx["write"] != true {
         match path {
-            "fields.list" | "savedViews.list" => return Ok(json!([])),
+            "fields.filters" | "fields.list" | "savedViews.list" => return Ok(json!([])),
             "users.me" => return Ok(me),
             "users.list" => return Ok(json!([me])),
             "workspace.get" => {
@@ -191,6 +193,7 @@ fn handle(ctx: &V) -> Result<V, &'static str> {
             }
         }
         if detail {
+            row["fields"] = json!([]);
             return Ok(row);
         }
         if ["owner", "industry", "stage", "company"].iter().any(|key| {

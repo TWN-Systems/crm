@@ -34,7 +34,7 @@ function change(text, pattern, value) {
 }
 put(
 	"next.config.mjs",
-	'export default {output:"export",images:{unoptimized:true},transpilePackages:["@crm/ui","@crm/db","@crm/auth"],experimental:{cpus:2,webpackMemoryOptimizations:true}}',
+	'export default {output:"export",images:{unoptimized:true},transpilePackages:["@crm/ui","@crm/db","@crm/auth"],turbopack:{root:new URL("../../../../",import.meta.url).pathname},experimental:{cpus:2}}',
 );
 const fonts = "node_modules/next/dist/next-devtools/server/font/";
 for (const type of ["geist-latin", "geist-mono-latin"])
@@ -45,7 +45,11 @@ for (const type of ["geist-latin", "geist-mono-latin"])
 put(
 	"app/layout.tsx",
 	change(
-		read("app/layout.tsx").replace(
+		change(
+			read("app/layout.tsx"),
+			/@crm\/ui\/globals.css/,
+			"./shared.css",
+		).replace(
 			'import { Geist, Geist_Mono } from "next/font/google";',
 			'import localFont from "next/font/local";',
 		),
@@ -117,15 +121,34 @@ for (const name of ["Summary", "Companies", "Contacts", "Deals"]) {
 		),
 	);
 }
+put("postcss.config.mjs", "export default {plugins:{}}");
+put("style.mjs", fs.readFileSync("style.mjs", "utf8"));
+execFileSync(process.execPath, ["style.mjs"], { cwd: dest, stdio: "inherit" });
+put(
+	"components/app-icon-rail.tsx",
+	change(
+		read("components/app-icon-rail.tsx"),
+		/ITEMS\.map\(/g,
+		'ITEMS.filter((item)=>["/","/companies","/contacts","/deals"].includes(item.href)).map(',
+	),
+);
+put(
+	"components/app-header.tsx",
+	change(read("components/app-header.tsx"), /<EnrichmentQueue \/>/, ""),
+);
 const config = JSON.parse(read("tsconfig.json"));
 config.exclude.push("**/*.test.ts", "**/*.test.tsx");
 put("tsconfig.json", JSON.stringify(config));
 execFileSync(
 	process.execPath,
-	["node_modules/next/dist/bin/next", "build", "--webpack"],
+	["node_modules/next/dist/bin/next", "build", "--turbopack"],
 	{
 		cwd: dest,
 		stdio: "inherit",
-		env: { ...process.env, NEXT_TELEMETRY_DISABLED: "1" },
+		env: {
+			...process.env,
+			RAYON_NUM_THREADS: "3",
+			NEXT_TELEMETRY_DISABLED: "1",
+		},
 	},
 );
