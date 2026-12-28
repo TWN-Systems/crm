@@ -39,7 +39,42 @@ Use one Worker per brand. Set CRM_BRAND to webfold or tascloud, CRM_HOST to the 
 
 For the initial cutover, bind LEGACY on the new Tasmanian Cloud deployment to the previous Worker’s Workspace class. Set SNAPSHOT_AUD on the previous Worker to the new Tasmanian Cloud browser audience. Only an authenticated browser data request can import the old records. The destination commits all tables and its completion marker atomically. Pending reviews are excluded. Remove LEGACY and SNAPSHOT_AUD together after comparing records. Keep the original copy until separately approved for removal.
 
-The optional read-only /mcp route requires a distinct MCP_AUD from a separate path-specific Access application. It provides workspace_counts, list_reviews and read_review. Linked reviews and proposals stay on the operator’s local bridge. Never enable anonymous fallback.
+The optional /mcp route requires a distinct MCP_AUD from a separate path-specific Access application. Its default tools are workspace_status, pipeline_summary, workspace_counts, list_reviews and read_review. Linked reviews and proposals stay on the operator’s local bridge. Never enable anonymous fallback.
+
+For a separately reviewed, single-brand deployment, set the optional nonsecret
+`CRM_MCP_RECORDS` mode to `read` (list_records, get_record, project_status,
+list_workorders) or `read-write` (also create_record and update_record).
+Unset or unrecognised values keep the five default tools. This mode is a
+deployment capability ceiling, not a new identity or grant: the existing
+MCP Access audience, owner allowlist and brand-specific Workspace binding
+still apply. The operator must review the increased record visibility before
+enabling it. Browser permissions and legacy cutover behavior are unchanged.
+
+Companies, contacts, deals and internal activities (including tasks and notes)
+use the actual existing Workspace transaction, field validation, linkage
+checks, actor attribution and revision CAS. Lists return at most 25 active
+records ordered by ID, with the next cursor; the read projection excludes
+owner, audit history and file/review metadata. Create requires a caller-stable
+UUID; repeating it conflicts rather than creating a duplicate. Update requires
+the last read revision and patches only supplied editable fields. Re-read after
+a conflict or unverified write receipt. Archive/restore, tenant or owner
+mutation, mailbox, attachment contents, sending, financial settlement and
+linked review proposals are not MCP tools. Stored project status does not
+refresh GitHub or reveal inbox data; work-order references are local exports,
+not proof of Nexus ingestion or execution.
+
+The reviewed setup helper in [agent/README.md](agent/README.md) uses the
+registered MCP endpoints and owner OAuth consent; no credentials are copied
+from a browser. Cloudflare [Managed OAuth](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/managed-oauth/)
+discovery supplies the resource, and the Worker continues to validate the
+signed Access assertion. Do not configure an explicit duplicate OAuth resource.
+The tool mode must not be enabled merely to fix a consent or connector problem.
+
+After building the native bundle, run `node --test native/split.test.mjs
+native/mcp-records.test.mjs` from deploy/workers. The new contract can also be
+replayed with the source-bound fixture described in the review evidence. The
+normal full Worker bundle/Miniflare gate and authorized live consent remain
+separate from source qualification.
 
 Run node --test native/split.test.mjs from deploy/workers after building the native bundle.
 

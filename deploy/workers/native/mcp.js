@@ -1,4 +1,9 @@
 import { read, route } from "../storage.js";
+import {
+	recordTools,
+	validRecordArgs,
+	executeRecordTool,
+} from "./mcp-records.js";
 
 const fields = {
 	workspace_status: [
@@ -41,6 +46,7 @@ export async function serveMcp(req, env, email) {
 			{ headers: { "Cache-Control": "private, no-store" } },
 		);
 	const brand = env.CRM_BRAND;
+	const records = recordTools(env.CRM_MCP_RECORDS);
 	if (call.method === "initialize") {
 		const requested = call.params?.protocolVersion;
 		return reply({
@@ -56,8 +62,8 @@ export async function serveMcp(req, env, email) {
 	if (call.method === "ping") return reply({});
 	if (call.method === "tools/list")
 		return reply({
-			tools: Object.entries(fields).map(
-				([name, [description, properties]]) => ({
+			tools: [
+				...Object.entries(fields).map(([name, [description, properties]]) => ({
 					name,
 					description: brand + " " + description,
 					inputSchema: {
@@ -71,16 +77,35 @@ export async function serveMcp(req, env, email) {
 						destructiveHint: false,
 						openWorldHint: false,
 					},
-				}),
-			),
+				})),
+				...Object.entries(records).map(([name, definition]) => ({
+					name,
+					...definition,
+					description: brand + " " + definition.description,
+				})),
+			],
 		});
 	if (call.method !== "tools/call")
 		return reply(undefined, { code: -32601, message: "Method not found" });
 	const name = call.params?.name;
-	const args = call.params?.arguments ?? {};
+	const args =
+		call.params?.arguments === undefined ? {} : call.params?.arguments;
+	if (typeof name === "string" && Object.hasOwn(records, name)) {
+		if (!validRecordArgs(name, args, records))
+			return reply(undefined, {
+				code: -32602,
+				message: "Invalid tool or arguments",
+			});
+		const result = await executeRecordTool(name, args, req, env, email);
+		return reply({
+			content: [{ type: "text", text: JSON.stringify(result.value) }],
+			isError: result.isError,
+		});
+	}
 	if (
 		typeof name !== "string" ||
 		!Object.hasOwn(fields, name) ||
+		!args ||
 		typeof args !== "object" ||
 		Array.isArray(args) ||
 		Object.keys(args).some((k) => !Object.hasOwn(fields[name][1], k)) ||
