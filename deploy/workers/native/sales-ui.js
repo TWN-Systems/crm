@@ -103,6 +103,38 @@ function desk() {
 		if (!db) return;
 		const grid = make("div", "", view, "grid");
 		const box = make("section");
+		if (tab === "AU audits") {
+			make("h2", "Australian site evidence", box);
+			make("p", "Paste one reviewed Webfold Audit export. Verify the report digest against the source before attaching. This records an observation only.", box);
+			const input = make("textarea", "", box);
+			input.setAttribute("aria-label", "Audit JSON");
+			input.maxLength = 1500;
+			const preview = make("div", "", box);
+			input.oninput = () => preview.replaceChildren();
+			btn(box, "Find matching company", async () => {
+				preview.replaceChildren();
+				const raw = input.value;
+				const evidence = JSON.parse(raw);
+				const match = await api({op:"auditPreview", evidence});
+				if (input.value !== raw) return;
+				preview.replaceChildren();
+				make("p", [db.brand, match.name, evidence.domain, evidence.measured, "SEO " + evidence.find, "Read " + evidence.read, evidence.snapshot, evidence.digest].join(" · "), preview);
+				btn(preview, "Attach internal evidence", async () => {
+					if (input.value !== raw) return;
+					const result = await api({op:"auditAttach", evidence, id:match.id, rev:match.rev});
+					await load();
+					notice.textContent = result.added ? "Evidence attached." : "Already recorded.";
+				});
+			});
+			make("h3","Latest observations · up to 100",box);
+			for (const a of db.audits.filter(x => matches(x.domain, x.companyName))) {
+				const card = make("section", "", box);
+				link(card, a.companyName, "/" + db.brand + "/companies?record=company:" + encodeURIComponent(a.company));
+				make("p", [a.domain, "SEO " + a.seo, "Read " + a.readability, a.measured].join(" · "), card);
+				make("small", a.snapshot + " · " + a.digest, card);
+			}
+			return;
+		}
 		if (tab === "Pipeline") {
 			const open = db.deals.filter((d) => !d.closed);
 			show(grid, "Active deals", open.length);
@@ -453,6 +485,7 @@ function desk() {
 	}
 	for (const label of [
 		"Pipeline",
+		"AU audits",
 		"Projects",
 		"Metrics",
 		"Issues & PRs",

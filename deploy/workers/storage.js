@@ -276,7 +276,7 @@ export class Workspace {
           const data=await github(this.env.SALES_ORG);
           return sales(this,brand,{op:"snapshot",data},"scheduler");
         }
-        guard(["view","handoff","import","update","metrics"].includes(input?.op),403);
+        guard(["view","handoff","import","update","metrics","auditPreview","auditAttach"].includes(input?.op),403);
         return sales(this,brand,input,actor);
       }
       const bucket = this.env.FILES;
