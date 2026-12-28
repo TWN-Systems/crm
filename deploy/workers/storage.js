@@ -1,3 +1,4 @@
+import { github, sales } from "./native/sales.js";
 import { restore, snapshot } from "./native/split.js";
 import {reviewRequest} from "./native/reviews.js";
 import { createRemoteJWKSet, jwtVerify } from "jose";
@@ -257,9 +258,27 @@ export class Workspace {
           return json(snapshot(this));
         }
         guard(brand === this.env.CRM_BRAND && this.id.toString() === id(brand),403);
+        if (prefix === "api" && part === "sales" && actor === "scheduler" && req.method === "POST") {
+          const input = await req.json();
+          guard(input.op === "snapshot",403);
+          return sales(this,brand,input,actor);
+        }
         if (brand === "tascloud" && this.env.LEGACY) await restore(this,req);
       }
       guard(actor && prefix === "api" && brands.includes(brand));
+      if (part === "sales" && this.env.CRM_BRAND) {
+        const input=req.method==="GET"?{op:"view"}:JSON.parse(await (await read(req,262144)).text());
+        if(input?.op==="sync" && this.env.SALES_ORG){
+          this.db.exec("CREATE TABLE IF NOT EXISTS sync_at(id INTEGER PRIMARY KEY, at INTEGER)");
+          const prev=this.rows("SELECT at FROM sync_at WHERE id=1")[0]?.at;
+          guard(!prev || Date.now()-prev>900000,429);
+          this.db.exec("INSERT OR REPLACE INTO sync_at VALUES(1,?)",Date.now());
+          const data=await github(this.env.SALES_ORG);
+          return sales(this,brand,{op:"snapshot",data},"scheduler");
+        }
+        guard(["view","handoff","import","update","metrics"].includes(input?.op),403);
+        return sales(this,brand,input,actor);
+      }
       const bucket = this.env.FILES;
       if (part === "files") {
         guard(bucket, 503, "Attachments are disabled");
@@ -414,7 +433,7 @@ export async function route(req, env, user) {
   if (!user || u.origin !== "https://" + env.CRM_HOST)
     return new Response("Access required", { status: 403 });
   const brand = u.pathname.match(
-    /^\/api\/(webfold|tascloud)(?:\/reviews|\/files(?:\/[0-9a-f-]{36})?)?$/,
+    /^\/api\/(webfold|tascloud)(?:\/sales|\/reviews|\/files(?:\/[0-9a-f-]{36})?)?$/,
   )?.[1];
   if (!brand || (env.CRM_BRAND && env.CRM_BRAND !== brand) || u.search) return new Response(null, { status: 404 });
   if (

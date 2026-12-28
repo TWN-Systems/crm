@@ -1,4 +1,6 @@
-import {serveMcp} from "./mcp.js";
+import { github } from "./sales.js";
+import { page, client } from "./sales-ui.js";
+import { serveMcp } from "./mcp.js";
 import { authorize, route, read } from "../storage.js";
 import { OPEN_DEAL_STAGES } from "../../../packages/db/src/deal-stage.ts";
 import { dispatch, initSync } from "./build/crm_edge.js";
@@ -106,22 +108,66 @@ async function serve(req, env) {
 	const url = new URL(req.url);
 	if (url.origin !== "https://" + env.CRM_HOST) return deny();
 	const own = env.CRM_BRAND;
-	if (own && !["webfold","tascloud"].includes(own)) return deny();
+	if (own && !["webfold", "tascloud"].includes(own)) return deny();
 	const mcp = url.pathname === "/mcp";
 	if (mcp && (!own || !env.MCP_AUD)) return deny(404);
-	const email = await authorize(req, mcp ? {...env, ACCESS_AUD:env.MCP_AUD} : env);
+	const email = await authorize(
+		req,
+		mcp ? { ...env, ACCESS_AUD: env.MCP_AUD } : env,
+	);
 	if (!email) return deny();
 	if (mcp) return serveMcp(req, env, email);
-	if (env.LEGACY) env = {...env, snapshotProof:req.headers.get("cf-access-jwt-assertion")};
-	if (own === "tascloud" && env.LEGACY && url.pathname === "/api/migration" && req.method === "GET") {
-		const r = await route(new Request(url.origin + "/api/tascloud"), env, email);
+	if (env.LEGACY)
+		env = { ...env, snapshotProof: req.headers.get("cf-access-jwt-assertion") };
+	if (
+		own === "tascloud" &&
+		env.LEGACY &&
+		url.pathname === "/api/migration" &&
+		req.method === "GET"
+	) {
+		const r = await route(
+			new Request(url.origin + "/api/tascloud"),
+			env,
+			email,
+		);
 		if (!r.ok) return deny(r.status);
-		return Response.json((await r.json()).migration ?? {verified:false});
+		return Response.json((await r.json()).migration ?? { verified: false });
+	}
+	if (own && req.method === "GET" && url.pathname === "/sales")
+		return new Response(page(own, env.NEXUS_HOME), {
+			headers: { "content-type": "text/html; charset=utf-8" },
+		});
+	if (own && req.method === "GET" && url.pathname === "/sales.js")
+		return new Response(client, {
+			headers: { "content-type": "text/javascript; charset=utf-8" },
+		});
+	if (own && url.pathname === "/api/sales") {
+		const target = url.origin + "/api/" + own + "/sales";
+		return route(new Request(target, req), env, email);
+	}
+	if (own && req.method === "GET" && url.pathname === "/api/bugdrop") {
+		if (!env.BUGDROP) return deny(503);
+		const response = await env.BUGDROP.fetch(
+			"https://crm-review.internal/" + own,
+			{
+				headers: {
+					"X-CRM-Assertion": req.headers.get("cf-access-jwt-assertion"),
+				},
+			},
+		);
+		if (!response.ok) return deny(response.status);
+		return Response.json(await response.json());
 	}
 	if (own) {
-		const pathBrand = url.pathname.match(/^\/(?:api\/(?:trpc\/)?)?(webfold|tascloud)(?:[./]|$)/)?.[1];
+		const pathBrand = url.pathname.match(
+			/^\/(?:api\/(?:trpc\/)?)?(webfold|tascloud)(?:[./]|$)/,
+		)?.[1];
 		if (pathBrand && pathBrand !== own) return deny(404);
-		if (!pathBrand && !/^\/(?:api\/|_next\/|[a-zA-Z0-9.-]*$)/.test(url.pathname)) return deny(404);
+		if (
+			!pathBrand &&
+			!/^\/(?:api\/|_next\/|[a-zA-Z0-9.-]*$)/.test(url.pathname)
+		)
+			return deny(404);
 	}
 	if (!["GET", "POST"].includes(req.method)) return deny(405);
 	const record = url.pathname.match(
@@ -184,6 +230,24 @@ async function serve(req, env) {
 	return env.ASSETS.fetch(req);
 }
 export default {
+	async scheduled(_event, env) {
+		if (!["webfold", "tascloud"].includes(env.CRM_BRAND))
+			throw Error("Missing brand");
+		const data = await github(env.SALES_ORG);
+		const ns = env.WORKSPACES;
+		const obj = ns.get(ns.idFromName("crm-v1:" + env.CRM_BRAND), {
+			locationHint: "oc",
+		});
+		const res = await obj.fetch(
+			"https://scheduled.invalid/api/" + env.CRM_BRAND + "/sales",
+			{
+				method: "POST",
+				headers: { "x-crm-actor": "scheduler" },
+				body: JSON.stringify({ op: "snapshot", data }),
+			},
+		);
+		if (!res.ok) throw Error("Project snapshot failed");
+	},
 	async fetch(req, env) {
 		const r = await serve(req, env);
 		const headers = new Headers(r.headers);
@@ -195,10 +259,13 @@ export default {
 		if (headers.get("content-type")?.startsWith("text/html")) {
 			const nonce = crypto.randomUUID();
 			scripts = " 'nonce-" + nonce + "'";
-			body = (await r.text()).replaceAll(
-				"<script",
-				'<script nonce="' + nonce + '"',
-			);
+			let html = await r.text();
+			if (env.CRM_BRAND && new URL(req.url).pathname !== "/sales")
+				html = html.replace(
+					"</body>",
+					'<script>addEventListener("load",()=>{const a=document.createElement("a");a.href="/sales";a.textContent="Sales desk ↗";a.style.cssText="position:fixed;bottom:18px;right:20px;color:white;background:#193b47;padding:9px 16px;font:600 14px system-ui;border-radius:8px;z-index:35";document.body.append(a)})</script></body>',
+				);
+			body = html.replaceAll("<script", '<script nonce="' + nonce + '"');
 			for (const name of ["content-length", "etag", "content-encoding"])
 				headers.delete(name);
 		}

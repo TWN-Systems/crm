@@ -42,3 +42,19 @@ For the initial cutover, bind LEGACY on the new Tasmanian Cloud deployment to th
 The optional read-only /mcp route requires a distinct MCP_AUD from a separate path-specific Access application. It provides workspace_counts, list_reviews and read_review. Linked reviews and proposals stay on the operator’s local bridge. Never enable anonymous fallback.
 
 Run node --test native/split.test.mjs from deploy/workers after building the native bundle.
+
+## Nexus sales desk
+
+Open /sales in a single-brand deployment. Set NEXUS_HOME to the private Nexus HTTPS origin, MAIL_DOMAIN to the operator's mail domain, SALES_ORG to the public GitHub organisation and BUGDROP_HOME to the separate protected reviewer. Bind BUGDROP to the review service. Its CRM_WEBFOLD_AUD and CRM_TASCLOUD_AUD must match the respective browser Access audiences. The service checks the existing reviewer allowlist and returns pending metadata only. MCP has no mailbox or report body tools.
+
+Configure a daily Worker cron to refresh the GitHub index. Each run reads up to 30 recently pushed public projects and fetches open issues, PRs, Actions, commits and release totals for the most recent three. Pinned repos are browser preferences. The trend compares snapshots of a changing set. Sync manually at most once per 15 minutes. Metrics accepts an array of up to 90 daily records. The key is project and day. A later import updates supplied fields.
+
+Inbox accepts a JSON array or an emails wrapper of inbound Agentic Inbox rows and the inbound data array of an existing Nexus mail log. Select only the current workspace. Agentic Inbox recipient must match MAIL_DOMAIN. Nexus log records may have no original recipient or body. In that case the operator must verify the selected source workspace. The view shows up to 150 latest messages. Subject-based routing offers a private reply template on sales enquiries. No SMTP, DNS changes, outbound API, auto-send or live mailbox sync is configured.
+
+Work orders are internal review exports using the upstream WorkOrder constructor. The reference is brand-scoped. No Nexus request, execution or model action is triggered. File exports cannot prove Nexus ingestion. The Tasmanian Cloud browser-only /api/migration response reports counts verified in the copy transaction while the legacy binding is present.
+
+### Sources
+
+The WorkOrder module is compiled from webfold-ai/workorder-types revision cab2e52cab79bb036d557589c4e28fd853403e83 with a build-time digest check and its MIT license in workfold/LICENSE. The narrow module avoids unrelated native dependencies.
+
+mailbox.js adapts the HTML-to-text helper and mailbox conventions of cloudflare/agentic-inbox revision 48039bb6785af34e592c2966f87cde2b255c4c80, Copyright 2026 Cloudflare, Inc., under AGENTIC-INBOX-LICENSE. The adapter uses JavaScript, plain text only and CRM-specific validation. Project snapshots and repository views are independent implementations informed by the features of worbee/metribay and dmaurelc/gitcontrol.

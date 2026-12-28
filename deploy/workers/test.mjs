@@ -24,7 +24,7 @@ export const mf = new Miniflare({
   ...(process.env.NATIVE_UI ? {
     modules: [
       {type:"ESModule",path:"native/build/worker.mjs"},
-      {type:"CompiledWasm",path:"native/build/crm_edge_bg.wasm"},
+      {type:"CompiledWasm",path:"native/build/crm_edge_bg.wasm"},{type:"CompiledWasm",path:"native/build/crm_workfold_bg.wasm"},
     ],
     assets: {directory:"native/.next-source/out",binding:"ASSETS",routerConfig:{has_user_worker:true,invoke_user_worker_ahead_of_assets:true}},
   } : {modules: true,script: readFileSync("dist/worker.mjs", "utf8")}),
