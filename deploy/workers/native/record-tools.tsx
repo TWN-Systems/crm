@@ -26,6 +26,29 @@ export function Tools({
 	const root = "/api/" + brand;
 	const [name, setName] = useState("");
 	const [due, setDue] = useState("");
+	const [task, setTask] = useState("");
+	const review = useQuery<{
+		job: string;
+		decision: string | null;
+		expires: number;
+	} | null>({
+		queryKey: ["review", brand, id],
+		enabled: mode === "agent",
+		refetchInterval: (q) =>
+			q.state.data && !q.state.data.decision ? 15000 : false,
+		queryFn: async () => {
+			const result = await fetch(root + "/reviews", {
+				method: "POST",
+				headers: {
+					"content-type": "application/json",
+					"x-crm-action": "write",
+				},
+				body: JSON.stringify({ op: "status", id }),
+			});
+			if (!result.ok) throw Error("Review unavailable");
+			return result.json();
+		},
+	});
 	const [busy, setBusy] = useState(false);
 	const state = useQuery<State>({
 		queryKey: ["record-tools", brand, id],
@@ -54,6 +77,7 @@ export function Tools({
 			setName("");
 			setDue("");
 			await state.refetch();
+			if (path === "/reviews") await review.refetch();
 			toast.success("Saved");
 		} catch (e) {
 			toast.error(e instanceof Error ? e.message : "Save failed");
@@ -86,6 +110,56 @@ export function Tools({
 		<div className="grid gap-4 p-4 text-sm">
 			{mode === "agent" && (
 				<>
+					<h3 className="font-medium">Telos and Codex review</h3>
+					<p>
+						Share stage, missing field names, days to close and counts with your
+						connected agent for 30 minutes. No file contents or contact details.
+					</p>
+					{review.data ? (
+						<>
+							<p>
+								{review.data.decision || "Waiting for your connected agent"}
+							</p>
+							{review.data.decision && (
+								<Button
+									disabled={
+										busy ||
+										tasks.some(
+											(t) =>
+												t.data.name === review.data?.decision && !t.data.done,
+										)
+									}
+									onClick={() => create(review.data!.decision!)}
+								>
+									Approve internal task
+								</Button>
+							)}
+							<Button
+								disabled={busy}
+								variant="outline"
+								onClick={() => run({ op: "cancel", id }, "/reviews")}
+							>
+								Clear review
+							</Button>
+						</>
+					) : (
+						<>
+							<Input
+								placeholder="Optional Nexus task ID"
+								maxLength={100}
+								value={task}
+								onChange={(e) => setTask(e.target.value)}
+							/>
+							<Button
+								disabled={busy || review.isPending || review.isError}
+								onClick={() =>
+									run({ op: "queue", id, task: task.trim() }, "/reviews")
+								}
+							>
+								Queue agent review
+							</Button>
+						</>
+					)}
 					<h3 className="font-medium">Record review</h3>
 					<p>
 						Local rules check missing information and overdue dates. Adding a

@@ -1,3 +1,4 @@
+import {reviewRequest} from "./native/reviews.js";
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import { fields, kinds, stages, types, isClosedStage } from "./model.js";
 
@@ -102,6 +103,7 @@ export class Workspace {
       .exec(`CREATE TABLE IF NOT EXISTS records(id TEXT PRIMARY KEY,kind TEXT NOT NULL,data TEXT NOT NULL,rev INTEGER NOT NULL,archived INTEGER NOT NULL,updated TEXT NOT NULL,owner TEXT NOT NULL);
  CREATE UNIQUE INDEX IF NOT EXISTS contact_email ON records(lower(json_extract(data,'$.email'))) WHERE kind='contact' AND archived=0 AND json_extract(data,'$.email')!='';
  CREATE TABLE IF NOT EXISTS history(seq INTEGER PRIMARY KEY,record TEXT,action TEXT,at TEXT,actor TEXT);
+ CREATE TABLE IF NOT EXISTS reviews(record TEXT,actor TEXT,rev INTEGER,job TEXT UNIQUE,expires INTEGER,task TEXT,decision TEXT,PRIMARY KEY(record,actor));
  CREATE TABLE IF NOT EXISTS profile(id INTEGER PRIMARY KEY,name TEXT,website TEXT);
  CREATE TABLE IF NOT EXISTS stages(record TEXT,rev INTEGER,stage TEXT,at TEXT,actor TEXT,reason TEXT,PRIMARY KEY(record,rev));
  CREATE TABLE IF NOT EXISTS files(id TEXT PRIMARY KEY,record TEXT,name TEXT,size INTEGER,ready INTEGER,created TEXT);`);
@@ -317,6 +319,12 @@ export class Workspace {
         this.audit(record, "attach", actor);
         return json({ id }, 201);
       }
+      if(part==="reviews"&&req.method==="POST"){
+        guard(req.headers.get("content-type")==="application/json");
+        const input=JSON.parse(await(await read(req,2048)).text());
+        guard(input&&typeof input==="object"&&(!input.task||typeof input.task==="string"));
+        return this.store.transactionSync(()=>reviewRequest(this,input,actor));
+      }
       guard(!part, 404);
       if (req.method === "GET") {
         return json({
@@ -390,7 +398,7 @@ export async function route(req, env, user) {
   if (!user || u.origin !== "https://" + env.CRM_HOST)
     return new Response("Access required", { status: 403 });
   const brand = u.pathname.match(
-    /^\/api\/(webfold|tascloud)(?:\/files(?:\/[0-9a-f-]{36})?)?$/,
+    /^\/api\/(webfold|tascloud)(?:\/reviews|\/files(?:\/[0-9a-f-]{36})?)?$/,
   )?.[1];
   if (!brand || u.search) return new Response(null, { status: 404 });
   if (

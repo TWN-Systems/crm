@@ -1,0 +1,8 @@
+[package]
+name = "crm-review"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+conduit-mcp = { git = "https://github.com/webfold-ai/telos.git", rev = "2f3fc87c7c9d2570ac53c6488c01fb6583eaa6ad", features = ["client"] }
+serde_json = "1"

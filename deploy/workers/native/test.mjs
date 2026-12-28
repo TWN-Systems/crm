@@ -199,3 +199,72 @@ test("Edits, stage transitions, activity, review, workspace and private files", 
 		assert.equal((await read("workspace.get", {})).name, brand);
 	}
 });
+test("Only queued current revisions are reviewable and proposals never create tasks", async () => {
+	for (const brand of ["webfold", "tascloud"]) {
+		const root = "/api/" + brand;
+		const call = async (body) => send(root + "/reviews", body);
+		const co = (
+			await query(
+				"companies.create",
+				{ name: "Untrusted name", domain: "private.invalid" },
+				brand,
+				true,
+			)
+		).result.data;
+		const id = co.id;
+		assert.equal(
+			(await send(root + "/reviews", { op: "list" }, {}, "")).status,
+			403,
+		);
+		assert.equal(
+			(
+				await send(
+					root + "/reviews",
+					{ op: "list" },
+					{ origin: "https://example.net" },
+				)
+			).status,
+			403,
+		);
+		const { job } = await (await call({ op: "queue", id })).json();
+		const other = brand === "webfold" ? "tascloud" : "webfold";
+		assert.equal(
+			(await send("/api/" + other + "/reviews", { op: "read", job })).status,
+			409,
+		);
+		const payload = await (await call({ op: "read", job })).json();
+		assert.equal(payload.kind, "company");
+		assert.doesNotMatch(JSON.stringify(payload), /Untrusted|private|owner@/);
+		assert.equal(
+			(await call({ op: "propose", job, decision: "email" })).status,
+			400,
+		);
+		assert.equal(
+			(await call({ op: "propose", job, decision: "timeline" })).status,
+			200,
+		);
+		assert.equal(
+			(await call({ op: "propose", job, decision: "hold" })).status,
+			409,
+		);
+		assert.equal(
+			(await (await send(root + "/record/" + id)).json()).tasks.length,
+			0,
+		);
+		assert.match(
+			(await (await call({ op: "status", id })).json()).decision,
+			/delivery/,
+		);
+		const queued = await (await call({ op: "queue", id })).json();
+		await query(
+			"companies.update",
+			{ id, revision: 1, data: { name: "Revision" } },
+			brand,
+			true,
+		);
+		assert.equal((await call({ op: "read", job: queued.job })).status, 409);
+		const fresh = await (await call({ op: "queue", id })).json();
+		assert.equal((await call({ op: "cancel", id })).status, 200);
+		assert.equal((await call({ op: "read", job: fresh.job })).status, 409);
+	}
+});

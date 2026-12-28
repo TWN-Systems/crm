@@ -149,7 +149,7 @@ async function serve(req, env) {
 		});
 	}
 	if (
-		/^\/api\/(webfold|tascloud)(?:\/files(?:\/[0-9a-f-]{36})?)?$/.test(
+		/^\/api\/(webfold|tascloud)(?:\/reviews|\/files(?:\/[0-9a-f-]{36})?)?$/.test(
 			url.pathname,
 		)
 	)

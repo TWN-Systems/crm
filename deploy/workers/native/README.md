@@ -27,7 +27,7 @@ For a separate preview use a dedicated Access application and hostname. Configur
 
 Use synthetic records in tests. Production must keep the existing WORKSPACES namespace, FILES bucket, Access bindings and secret allowlist. Compare the new version bindings before moving traffic. Keep the prior version for rollback. Do not deploy the legacy shell from the parent directory.
 
-The record sheets support edits, private files, internal tasks and notes. The Agent tab runs local Rust rules for missing fields and overdue dates. It creates a task only on operator request. It has no external model, email delivery or waitlist import. General settings update the workspace name and website. CRM currency remains AUD. The active operator owns new records.
+The record sheets support edits, private files, internal tasks and notes. The Agent tab offers local Rust checks and an optional [Telos and Codex review queue](agent/README.md). Only an operator can approve a task. No email delivery or waitlist import runs. General settings update the workspace name and website. CRM currency remains AUD. The active operator owns new records.
 
 The dashboard uses UTC and the stored stage entry timestamp. Ordinary edits preserve this timestamp. SQLite records each new transition in the same transaction as the deal. For an existing deal, the first update preserves its last known stage and timestamp. Earlier transitions cannot be recovered from generic save events.
 
