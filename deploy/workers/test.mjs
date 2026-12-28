@@ -21,8 +21,13 @@ const sign = (user = email, aud = "example", exp = "10m") =>
     .sign(privateKey);
 const token = await sign();
 export const mf = new Miniflare({
-  modules: true,
-  script: readFileSync("dist/worker.mjs", "utf8"),
+  ...(process.env.NATIVE_UI ? {
+    modules: [
+      {type:"ESModule",path:"native/build/worker.mjs"},
+      {type:"CompiledWasm",path:"native/build/crm_edge_bg.wasm"},
+    ],
+    assets: {directory:"native/.next-source/out",binding:"ASSETS",routerConfig:{has_user_worker:true,invoke_user_worker_ahead_of_assets:true}},
+  } : {modules: true,script: readFileSync("dist/worker.mjs", "utf8")}),
   compatibilityDate: "2026-08-01",
   bindings: {
     ACCESS_ISSUER: issuer,

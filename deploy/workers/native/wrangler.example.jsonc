@@ -1,0 +1,19 @@
+{
+  "name": "crm-native-preview",
+  "main": "build/worker.mjs",
+  "compatibility_date": "2026-08-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  "assets": {
+    "directory": ".next-source/out",
+    "binding": "ASSETS",
+    "run_worker_first": true
+  },
+  "vars": {
+    "ACCESS_ISSUER": "https://your-team.cloudflareaccess.com",
+    "ACCESS_AUD": "replace-with-preview-audience",
+    "CRM_HOST": "preview.example.org"
+  },
+  "durable_objects": {"bindings": [{"name":"WORKSPACES","class_name":"Workspace"}]},
+  "migrations": [{"tag":"v1","new_sqlite_classes":["Workspace"]}]
+}

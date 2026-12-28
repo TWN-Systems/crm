@@ -1,0 +1,131 @@
+import fs from "node:fs";
+import { execFileSync } from "node:child_process";
+import { resolve, dirname } from "node:path";
+process.chdir(import.meta.dirname);
+const source = resolve("../../../apps/app"),
+	dest = resolve(".next-source");
+fs.rmSync(dest, { recursive: true, force: true });
+fs.mkdirSync(dest);
+for (const file of [
+	"components",
+	"lib",
+	"public",
+	"tsconfig.json",
+	"package.json",
+	"postcss.config.mjs",
+])
+	fs.cpSync(resolve(source, file), resolve(dest, file), { recursive: true });
+fs.symlinkSync(
+	resolve(source, "node_modules"),
+	resolve(dest, "node_modules"),
+	"dir",
+);
+function put(file, body) {
+	const path = resolve(dest, file);
+	fs.mkdirSync(dirname(path), { recursive: true });
+	fs.writeFileSync(path, body);
+}
+function read(file) {
+	return fs.readFileSync(resolve(source, file), "utf8");
+}
+function change(text, pattern, value) {
+	if (!text.match(pattern)) throw Error("Upstream changed " + pattern);
+	return text.replace(pattern, value);
+}
+put(
+	"next.config.mjs",
+	'export default {output:"export",images:{unoptimized:true},transpilePackages:["@crm/ui","@crm/db","@crm/auth"],experimental:{cpus:2,webpackMemoryOptimizations:true}}',
+);
+const fonts = "node_modules/next/dist/next-devtools/server/font/";
+for (const type of ["geist-latin", "geist-mono-latin"])
+	fs.copyFileSync(
+		resolve(source, fonts + type + ".woff2"),
+		resolve(dest, "app-" + type + ".woff2"),
+	);
+put(
+	"app/layout.tsx",
+	change(
+		read("app/layout.tsx").replace(
+			'import { Geist, Geist_Mono } from "next/font/google";',
+			'import localFont from "next/font/local";',
+		),
+		/const fontSans[^]*?export const metadata/,
+		`
+const fontSans=localFont({src:"../app-geist-latin.woff2",variable:"--font-geist-sans",weight:"100 900"});
+const fontMono=localFont({src:"../app-geist-mono-latin.woff2",variable:"--font-geist-mono",weight:"100 900"});
+export const metadata`,
+	),
+);
+put(
+	"lib/sign-out.ts",
+	'"use client";export async function signOutAndRedirect(){window.location.assign("/cdn-cgi/access/logout")}',
+);
+put(
+	"lib/trpc/client.tsx",
+	change(
+		read("lib/trpc/client.tsx"),
+		/"\/api\/trpc"/,
+		'"/api/trpc/"+(typeof window==="undefined"?"":location.pathname.split("/")[1])',
+	),
+);
+const root = "app/(app)/[slug]/";
+function clientOnly(file, cut) {
+	const text = read(root + file);
+	if (!text.includes(cut)) throw Error(file);
+	return text
+		.split(cut)[0]
+		.replace(
+			/^import .* from "(?:@\/lib\/(?:session|trpc\/(?:hydrate|server))|next\/(?:navigation|server))";$/gm,
+			"",
+		);
+}
+put(
+	root + "layout.tsx",
+	change(
+		clientOnly("layout.tsx", "async function loadWorkspace"),
+		/<WorkspaceHeader params=\{params\} \/>/,
+		"<WorkspaceHeader />",
+	) +
+		`
+import { WorkspaceHeader } from "./workspace-header";
+export function generateStaticParams(){return [{slug:"tascloud"},{slug:"webfold"}]}
+`,
+);
+put(
+	root + "workspace-header.tsx",
+	`"use client";
+import {useEffect,useState} from "react";
+import {AppHeader,AppHeaderFallback} from "@/components/app-header";
+export function WorkspaceHeader(){
+ const [user,set]=useState<{name:string,email:string,image:null}>();
+ useEffect(()=>{fetch("/api/me").then(r=>{if(r.ok)return r.json();throw Error("Access required")}).then(set).catch(()=>set(undefined))},[]);
+ return user?<AppHeader user={user}/>:<AppHeaderFallback/>;
+}`,
+);
+for (const name of ["Summary", "Companies", "Contacts", "Deals"]) {
+	const dir = name === "Summary" ? "" : name.toLowerCase() + "/";
+	for (const file of fs.readdirSync(resolve(source, root + dir)))
+		if (/\.tsx?$/.test(file) && file !== "page.tsx" && file !== "layout.tsx")
+			put(root + dir + file, read(root + dir + file));
+	const page = dir + "page.tsx";
+	put(
+		root + page,
+		change(
+			clientOnly(page, "async function " + name),
+			/<\w+ searchParams=\{searchParams\} \/>/,
+			name === "Summary" ? "<DashboardSummary />" : "<" + name + "Table />",
+		),
+	);
+}
+const config = JSON.parse(read("tsconfig.json"));
+config.exclude.push("**/*.test.ts", "**/*.test.tsx");
+put("tsconfig.json", JSON.stringify(config));
+execFileSync(
+	process.execPath,
+	["node_modules/next/dist/bin/next", "build", "--webpack"],
+	{
+		cwd: dest,
+		stdio: "inherit",
+		env: { ...process.env, NEXT_TELEMETRY_DISABLED: "1" },
+	},
+);
