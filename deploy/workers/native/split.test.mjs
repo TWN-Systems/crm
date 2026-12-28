@@ -43,6 +43,20 @@ test("separate hosts, migration, owner proof and read-only MCP",async()=>{
 			assert.equal((await send(brand,"/mcp",call,other+"-mcp")).status,403);
 			const result=await (await send(brand,"/mcp",call,brand+"-mcp")).json();
 			assert.equal(JSON.parse(result.result.content[0].text).counts.company,data.records.length);
+			const rpc=async (method,params={})=>(await (await send(brand,"/mcp",{jsonrpc:"2.0",id:4,method,params},brand+"-mcp")).json()).result;
+			assert.equal((await rpc("initialize",{protocolVersion:"2025-06-18"})).serverInfo.name,"crm-"+brand);
+			assert.deepEqual((await rpc("tools/list")).tools.map(t=>t.name),["list_reviews","read_review","workspace_counts"]);
+			if (brand==="tascloud") {
+				const check = await (await send(brand,"/api/migration")).json();
+				assert.equal(check.verified,true);
+				assert.deepEqual(check.counts,{records:1,history:1,files:0,stages:0,profile:0});
+				assert.deepEqual(JSON.parse(result.result.content[0].text).migration,check);
+				const {job}=await (await send(brand,base+"/reviews",{op:"queue",id:save.id})).json();
+				const review=await rpc("tools/call",{name:"read_review",arguments:{job}});
+				assert.equal(JSON.parse(review.content[0].text).job,job);
+				assert.ok(!review.content[0].text.includes("Private fixture"));
+				assert.deepEqual(await (await send(brand,"/api/migration")).json(),check);
+			}
 			call.params.name="send";
 			assert.equal((await (await send(brand,"/mcp",call,brand+"-mcp")).json()).error.code,-32602);
 		}

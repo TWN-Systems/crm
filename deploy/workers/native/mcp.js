@@ -50,7 +50,7 @@ export async function serveMcp(req, env, email) {
 	if(summary){
 		const counts={company:0,contact:0,deal:0,activity:0};
 		for(const row of value.records) if(!row.archived&&Object.hasOwn(counts,row.kind))counts[row.kind]++;
-		return result(JSON.stringify({brand,counts}));
+		return result(JSON.stringify({brand,counts,migration:value.migration}));
 	}
 	if(value.nexusTask)return result("Use the VPN harness for linked reviews.",true);
 	delete value.nexusTask;

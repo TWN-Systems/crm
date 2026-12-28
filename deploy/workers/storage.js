@@ -343,6 +343,9 @@ export class Workspace {
         return json({
           brand,
           actor,
+          ...(brand === "tascloud" && this.env.LEGACY ? {
+            migration: JSON.parse(this.rows("SELECT report FROM cutover_receipt WHERE id=1")[0]?.report ?? "null"),
+          } : {}),
           profile:this.rows("SELECT name,website FROM profile LIMIT 1")[0]??null,
           stages:this.rows("SELECT * FROM stages ORDER BY rev DESC"),
           uploads: !!bucket,

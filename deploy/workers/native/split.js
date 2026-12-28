@@ -18,6 +18,7 @@ export function snapshot(store) {
 export async function restore(store, req) {
 	const done = () => store.rows("SELECT 1 FROM cutover WHERE id=1").length;
 	store.db.exec("CREATE TABLE IF NOT EXISTS cutover(id INTEGER PRIMARY KEY)");
+	store.db.exec("CREATE TABLE IF NOT EXISTS cutover_receipt(id INTEGER PRIMARY KEY, report TEXT NOT NULL)");
 	if (done()) return;
 	if (!req.headers.has("x-crm-snapshot")) throw new Response(null,{status:503});
 	const source = store.env.LEGACY;
@@ -37,6 +38,18 @@ export async function restore(store, req) {
 				store.db.exec("INSERT INTO " + name + "(" + columns + ") VALUES (" + keys.map(() => "?").join(",") + ")", ...keys.map(k => row[k]));
 			}
 		}
+		const copy = snapshot(store);
+		const counts = {};
+		for (const [table, columns] of Object.entries(tables)) {
+			const keys = columns.split(",");
+			const ordered = rows => rows.map(row => JSON.stringify(keys.map(key => row[key]))).sort();
+			const expected = ordered(data[table]);
+			const actual = ordered(copy[table]);
+			if (expected.length !== actual.length || expected.some((row, i) => row !== actual[i]))
+				throw new Response(null, {status:409});
+			counts[table] = actual.length;
+		}
+		store.db.exec("INSERT INTO cutover_receipt VALUES (1,?)", JSON.stringify({verified:true, counts, at:Date.now()}));
 		store.db.exec("INSERT INTO cutover VALUES (1)");
 	});
 }

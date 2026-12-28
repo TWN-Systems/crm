@@ -113,6 +113,11 @@ async function serve(req, env) {
 	if (!email) return deny();
 	if (mcp) return serveMcp(req, env, email);
 	if (env.LEGACY) env = {...env, snapshotProof:req.headers.get("cf-access-jwt-assertion")};
+	if (own === "tascloud" && env.LEGACY && url.pathname === "/api/migration" && req.method === "GET") {
+		const r = await route(new Request(url.origin + "/api/tascloud"), env, email);
+		if (!r.ok) return deny(r.status);
+		return Response.json((await r.json()).migration ?? {verified:false});
+	}
 	if (own) {
 		const pathBrand = url.pathname.match(/^\/(?:api\/(?:trpc\/)?)?(webfold|tascloud)(?:[./]|$)/)?.[1];
 		if (pathBrand && pathBrand !== own) return deny(404);
