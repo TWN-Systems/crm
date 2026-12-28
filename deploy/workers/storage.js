@@ -1,4 +1,5 @@
-import { github, sales } from "./native/sales.js";
+import { sales } from "./native/sales.js";
+import { refreshProjects } from "./native/project-sync.js";
 import { restore, snapshot } from "./native/split.js";
 import {reviewRequest} from "./native/reviews.js";
 import { createRemoteJWKSet, jwtVerify } from "jose";
@@ -268,13 +269,10 @@ export class Workspace {
       guard(actor && prefix === "api" && brands.includes(brand));
       if (part === "sales" && this.env.CRM_BRAND) {
         const input=req.method==="GET"?{op:"view"}:JSON.parse(await (await read(req,262144)).text());
-        if(input?.op==="sync" && this.env.SALES_ORG){
-          this.db.exec("CREATE TABLE IF NOT EXISTS sync_at(id INTEGER PRIMARY KEY, at INTEGER)");
-          const prev=this.rows("SELECT at FROM sync_at WHERE id=1")[0]?.at;
-          guard(!prev || Date.now()-prev>900000,429);
-          this.db.exec("INSERT OR REPLACE INTO sync_at VALUES(1,?)",Date.now());
-          const data=await github(this.env.SALES_ORG);
-          return sales(this,brand,{op:"snapshot",data},"scheduler");
+        if(input?.op==="sync"){
+          guard(req.method==="POST" && req.headers.get("content-type")?.split(";")[0]==="application/json",403);
+          return await refreshProjects(this,brand,input,
+            data=>sales(this,brand,{op:"snapshot",data},"scheduler"));
         }
         guard(["view","handoff","import","update","metrics"].includes(input?.op),403);
         return sales(this,brand,input,actor);

@@ -17,7 +17,7 @@ cd native
 cargo test --locked
 sh build.sh
 node build-ui.mjs
-node --test test.mjs
+node --test test.mjs split.test.mjs project-sync.test.mjs mcp-records.test.mjs
 ../node_modules/.bin/wrangler deploy --dry-run --config wrangler.example.jsonc
 ```
 
@@ -71,18 +71,16 @@ signed Access assertion. Do not configure an explicit duplicate OAuth resource.
 The tool mode must not be enabled merely to fix a consent or connector problem.
 
 After building the native bundle, run `node --test native/split.test.mjs
-native/mcp-records.test.mjs` from deploy/workers. The new contract can also be
+native/mcp-records.test.mjs native/project-sync.test.mjs` from deploy/workers. The new contract can also be
 replayed with the source-bound fixture described in the review evidence. The
 normal full Worker bundle/Miniflare gate and authorized live consent remain
 separate from source qualification.
-
-Run node --test native/split.test.mjs from deploy/workers after building the native bundle.
 
 ## Nexus sales desk
 
 Open /sales in a single-brand deployment. Set NEXUS_HOME to the private Nexus HTTPS origin, MAIL_DOMAIN to the operator's mail domain, SALES_ORG to the public GitHub organisation and BUGDROP_HOME to the separate protected reviewer. Bind BUGDROP to the review service. Its CRM_WEBFOLD_AUD and CRM_TASCLOUD_AUD must match the respective browser Access audiences. The service checks the existing reviewer allowlist and returns pending metadata only. MCP has no mailbox or report body tools.
 
-Configure a daily Worker cron to refresh the GitHub index. Each run reads up to 30 recently pushed public projects and fetches open issues, PRs, Actions, commits and release totals for the most recent three. Pinned repos are browser preferences. The trend compares snapshots of a changing set. Sync manually at most once per 15 minutes. Metrics accepts an array of up to 90 daily records. The key is project and day. A later import updates supplied fields.
+Configure a daily Worker cron to refresh the GitHub index. Each run reads up to 30 recently pushed public projects and fetches open issues, PRs, Actions, commits and release totals for the most recent three. Pinned repos are browser preferences. The trend compares snapshots of a changing set. Sync manually at most once per 15 minutes, including unsuccessful attempts, or longer when GitHub requests a retry delay. The disk retains the last verified snapshot on source failure and shows typed source/cooldown status. A verified empty public index is a successful observation, not missing data. New snapshots identify the configured organisation; older unattributed rows are not presented as current source evidence. Public repo/detail reads are bounded and use no credentials; partial details are shown as unavailable. The local project-sync tests use SQLite and mocked public HTTP only; the full Worker fixture remains a separate build gate. Metrics accepts an array of up to 90 daily records. The key is project and day. A later import updates supplied fields.
 
 Inbox accepts a JSON array or an emails wrapper of inbound Agentic Inbox rows and the inbound data array of an existing Nexus mail log. Select only the current workspace. Agentic Inbox recipient must match MAIL_DOMAIN. Nexus log records may have no original recipient or body. In that case the operator must verify the selected source workspace. The view shows up to 150 latest messages. Subject-based routing offers a private reply template on sales enquiries. No SMTP, DNS changes, outbound API, auto-send or live mailbox sync is configured.
 
