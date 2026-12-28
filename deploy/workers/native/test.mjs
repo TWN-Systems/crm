@@ -94,7 +94,7 @@ test("Original tables and dashboard read isolated SQLite records through Rust", 
 });
 test("Both original workspaces serve protected Next.js pages", async () => {
 	for (const brand of ["webfold", "tascloud"]) {
-		for (const path of ["", "/companies", "/contacts", "/deals"]) {
+		for (const path of ["", "/companies", "/contacts", "/deals", "/settings"]) {
 			const r = await send("/" + brand + path);
 			assert.equal(r.status, 200);
 			const html = await r.text();
@@ -105,5 +105,97 @@ test("Both original workspaces serve protected Next.js pages", async () => {
 			assert.match(html, /_next\/static/);
 			assert.equal(r.headers.get("cache-control"), "private, no-store");
 		}
+	}
+});
+test("Edits, stage transitions, activity, review, workspace and private files", async () => {
+	for (const brand of ["webfold", "tascloud"]) {
+		const write = async (path, input) => {
+			const out = await query(path, input, brand, true);
+			assert.ok(!out.error, JSON.stringify(out.error));
+			return out.result.data;
+		};
+		const read = async (path, input) =>
+			(await query(path, input, brand)).result.data;
+		const co = await write("companies.create", { name: "Before" });
+		const detail = async (id) =>
+			(await send("/api/" + brand + "/record/" + id)).json();
+		assert.ok((await detail(co.id)).items.some((x) => x.includes("domain")));
+		await write("companies.update", {
+			id: co.id,
+			revision: 1,
+			data: { name: "After", domain: "example.org" },
+		});
+		assert.equal((await read("companies.byId", { id: co.id })).name, "After");
+		assert.ok(
+			(
+				await query(
+					"companies.update",
+					{ id: co.id, revision: 1, data: { name: "stale" } },
+					brand,
+					true,
+				)
+			).error,
+		);
+		const deal = await write("deals.create", {
+			name: "Deal",
+			companyId: co.id,
+			stage: "DEMO_BOOKED",
+			currency: "AUD",
+			amountCents: 1050,
+		});
+		const original = await read("deals.byId", { id: deal.id });
+		await write("deals.update", {
+			id: deal.id,
+			revision: 1,
+			data: { amountCents: 1600 },
+		});
+		const edited = await read("deals.byId", { id: deal.id });
+		assert.equal(edited.stageChangedAt, original.stageChangedAt);
+		assert.equal(edited.amountCents, 1600);
+		await write("deals.setStage", {
+			id: deal.id,
+			revision: 2,
+			stage: "CLOSED_WON",
+		});
+		await write("deals.update", {
+			id: deal.id,
+			revision: 3,
+			data: { name: "Renamed" },
+		});
+		const closed = await read("deals.byId", { id: deal.id });
+		assert.equal(closed.stageHistory.length, 2);
+		assert.equal(closed.stageHistory[0].at, closed.stageChangedAt);
+		assert.equal(
+			(await read("dashboard.summary", { scope: "everyone" })).wonThisMonth
+				.valueCents,
+			1600,
+		);
+		const root = "/api/" + brand;
+		const data = { type: "TASK", name: "Review", relatedId: co.id };
+		const task = {
+			id: crypto.randomUUID(),
+			kind: "activity",
+			action: "save",
+			data,
+			rev: 0,
+		};
+		assert.equal((await send(root, task)).status, 200);
+		assert.equal((await detail(co.id)).tasks[0].data.name, "Review");
+		const file = await send(root + "/files", "abc", {
+			"x-name": "demo.txt",
+			"x-record": co.id,
+			"content-type": "text/plain",
+		});
+		assert.equal(file.status, 201);
+		const { id } = await file.json();
+		assert.equal((await detail(co.id)).files[0].id, id);
+		assert.equal(await (await send(root + "/files/" + id)).text(), "abc");
+		assert.equal(
+			(await send(root + "/files/" + id, { remove: id })).status,
+			200,
+		);
+		assert.equal((await detail(co.id)).files.length, 0);
+		await write("workspace.update", { name: brand, website: "example.org" });
+		assert.equal((await read("workspace.get", {})).name, brand);
 	}
 });

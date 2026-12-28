@@ -86,7 +86,16 @@ async function rpc(req, env, email, url, brand, procedures) {
 		const result = await saved.json();
 		results.push(
 			saved.ok
-				? { result: { data: { ...value.data, ...result } } }
+				? {
+						result: {
+							data: {
+								...value.data,
+								...result,
+								revision: result.rev,
+								slug: brand,
+							},
+						},
+					}
 				: failure(path, result.error || "Save failed"),
 		);
 	}
@@ -98,6 +107,53 @@ async function serve(req, env) {
 	const email = await authorize(req, env);
 	if (!email) return deny();
 	if (!["GET", "POST"].includes(req.method)) return deny(405);
+	const record = url.pathname.match(
+		/^\/api\/(webfold|tascloud)\/record\/([0-9a-f-]{36})$/,
+	);
+	if (record && req.method === "GET") {
+		const [, brand, id] = record;
+		const response = await route(
+			new Request(url.origin + "/api/" + brand),
+			env,
+			email,
+		);
+		if (!response.ok) return deny(response.status);
+		const db = await response.json();
+		const row = db.records.find((r) => r.id === id);
+		if (!row) return deny(404);
+		const review = JSON.parse(
+			dispatch(
+				JSON.stringify({
+					db,
+					path: "agent.review",
+					stages: OPEN_DEAL_STAGES,
+					input: { id },
+					today: new Date().toISOString().slice(0, 10),
+				}),
+			),
+		);
+		const stages = db.stages.filter((s) => s.record === id);
+		if (!stages.length && row.kind === "deal" && row.data.stageChangedAt)
+			stages.push({
+				rev: 0,
+				stage: row.data.stage,
+				at: row.data.stageChangedAt,
+			});
+		return Response.json({
+			items: review.value || [],
+			stages,
+			files: db.files.filter((f) => f.record === id),
+			tasks: db.records.filter(
+				(t) => t.kind === "activity" && !t.archived && t.data.relatedId === id,
+			),
+		});
+	}
+	if (
+		/^\/api\/(webfold|tascloud)(?:\/files(?:\/[0-9a-f-]{36})?)?$/.test(
+			url.pathname,
+		)
+	)
+		return route(req, env, email);
 	const match = url.pathname.match(
 		/^\/api\/trpc\/(webfold|tascloud)\/([a-zA-Z.,]+)$/,
 	);

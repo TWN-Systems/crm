@@ -67,7 +67,9 @@ put(
 put(
 	"lib/trpc/client.tsx",
 	change(
-		read("lib/trpc/client.tsx"),
+		(
+			read("lib/trpc/client.tsx").replace('"use client";','"use client";\nimport {edgeFetch} from "./edge-fetch";')
+		).replace("httpBatchLink({ url:", "httpBatchLink({ fetch:edgeFetch, url:"),
 		/"\/api\/trpc"/,
 		'"/api/trpc/"+(typeof window==="undefined"?"":location.pathname.split("/")[1])',
 	),
@@ -129,12 +131,53 @@ put(
 	change(
 		read("components/app-icon-rail.tsx"),
 		/ITEMS\.map\(/g,
-		'ITEMS.filter((item)=>["/","/companies","/contacts","/deals"].includes(item.href)).map(',
+		'ITEMS.filter((item)=>["/","/companies","/contacts","/deals","/settings"].includes(item.href)).map(',
 	),
 );
 put(
 	"components/app-header.tsx",
 	change(read("components/app-header.tsx"), /<EnrichmentQueue \/>/, ""),
+);
+put("lib/trpc/edge-fetch.ts", fs.readFileSync("edge-fetch.ts", "utf8"));
+put(
+	"components/crm/record-tools.tsx",
+	fs.readFileSync("record-tools.tsx", "utf8"),
+);
+for (const kind of ["company", "contact", "deal"]) {
+	const file = "components/crm/record-sheet/" + kind + "-sheet.tsx";
+	const panel = (mode) => "<Tools id={" + kind + '.id} mode="' + mode + '" />';
+	let content = change(
+		read(file),
+		/import \{ AgentPanel \} from .*;/,
+		'import { Tools } from "@/components/crm/record-tools";',
+	);
+	content = change(content, /<Timeline anchor=.*?\/>/, panel("activity"));
+	content = change(content, /<AgentPanel record=.*?\/>/, panel("agent"));
+	content = change(
+		content,
+		/value: "agent",/,
+		'value:"files", label:"Files", content:' +
+			panel("files") +
+			'},{value:"agent",',
+	);
+	put(file, content);
+}
+put(
+	root + "settings/workspace-form.tsx",
+	read(root + "settings/workspace-form.tsx"),
+);
+put(
+	root + "settings/page.tsx",
+	clientOnly("settings/page.tsx", "async function Settings")
+		.replace(
+			/^import .* from "\.\/(agent-model|archive-retention|research-key)";$/gm,
+			"",
+		)
+		.replace("<Settings />", "<WorkspaceForm />")
+		.replace(
+			"Who you are, and the model the research agent thinks with.",
+			"Workspace name and website.",
+		),
 );
 const config = JSON.parse(read("tsconfig.json"));
 config.exclude.push("**/*.test.ts", "**/*.test.tsx");

@@ -1,3 +1,5 @@
+> Use [native](native/README.md) for the original CRM pages and Rust adapter. The instructions below build the legacy shell. Deploying that shell replaces the original interface.
+
 # Workers CRM
 
 This deployment runs a small shared CRM on Cloudflare Workers. It uses the repository's React controls, deal stages and activity types. The build renders the shell with the shared UI package. A browser module handles editing. The Worker validates Access tokens and sends requests to one SQLite Durable Object per brand.

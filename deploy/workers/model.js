@@ -13,13 +13,14 @@ export const types = [
 ];
 export const kinds = ["company", "contact", "deal", "activity"];
 export const fields = {
-  company: ["name", "domain", "industry", "city", "description"],
-  contact: ["firstName", "lastName", "email", "phone", "title", "companyId"],
+  company: ["name", "domain", "industry", "website", "country", "email", "phone", "city", "description"],
+  contact: ["firstName", "lastName", "email", "phone", "linkedinUrl", "twitterUrl", "githubUrl", "title", "companyId"],
   deal: [
     "name",
     "companyId",
     "contactId",
     "stage",
+    "closedReason",
     "amount",
     "expectedCloseDate",
     "description",

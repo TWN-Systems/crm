@@ -26,7 +26,7 @@ fn project(record: &V) -> V {
     let mut row = record["data"].clone();
     row["enrichmentStatus"] = json!("SKIPPED");
     row["queued"] = json!(false);
-    for (k,v) in json!({"id":record["id"],"owner":user(&record["owner"]),"ownerId":record["owner"],"createdAt":record["createdAt"],"updatedAt":record["updated"],"fields":{},"contacts":[],"deals":[],"stageHistory":[],"activities":[],"lastActivityAt":null,"archivedAt":null,"contactCount":0,"openDealCount":0}).as_object().unwrap(){row[k]=v.clone()}
+    for (k,v) in json!({"id":record["id"],"revision":record["rev"],"owner":user(&record["owner"]),"ownerId":record["owner"],"createdAt":record["createdAt"],"updatedAt":record["updated"],"fields":{},"contacts":[],"deals":[],"stageHistory":[],"activities":[],"lastActivityAt":null,"archivedAt":null,"contactCount":0,"openDealCount":0}).as_object().unwrap(){row[k]=v.clone()}
     if record["archived"] == 1 {
         row["archivedAt"] = record["updated"].clone()
     }
@@ -34,7 +34,7 @@ fn project(record: &V) -> V {
         let n = cents(row["amount"].as_str().unwrap_or(""));
         row["baseAmountCents"] = json!(n);
         row["amountCents"] = json!(n);
-        row["stageChangedAt"] = record["updated"].clone();
+        row["stageChangedAt"] = record["data"]["stageChangedAt"].clone();
     }
     row
 }
@@ -64,9 +64,10 @@ fn handle(ctx: &V) -> Result<V, &'static str> {
             "users.me" => return Ok(me),
             "users.list" => return Ok(json!([me])),
             "workspace.get" => {
-                return Ok(
-                    json!({"id":db["brand"],"slug":db["brand"],"name":if db["brand"]=="webfold"{"Webfold"}else{"Tasmanian Cloud"},"reportingCurrency":"AUD"}),
-                )
+                let web = db["brand"] == "webfold";
+                return Ok(json!({"id":db["brand"],"slug":db["brand"],"canRename":true,
+                "name":db["profile"]["name"].as_str().unwrap_or(if web{"Webfold"}else{"Tasmanian Cloud"}),
+                "website":db["profile"]["website"].as_str().unwrap_or(if web{"webfold.ai"}else{"tasmanian.cloud"}),"reportingCurrency":"AUD"}));
             }
             "currency.settings" => {
                 return Ok(json!({"reportingCurrency":"AUD","rates":[],"currencies":["AUD"]}))
@@ -119,6 +120,46 @@ fn handle(ctx: &V) -> Result<V, &'static str> {
             _ => {}
         }
     }
+    if path == "workspace.update" && ctx["write"] == true {
+        return Ok(json!({"action":"workspace","name":input["name"],"website":input["website"]}));
+    }
+    if path == "agent.review" && ctx["write"] != true {
+        let r = active()
+            .find(|r| r["id"] == input["id"])
+            .ok_or("Record missing")?;
+        let d = &r["data"];
+        let mut items = Vec::new();
+        let checks: &[&str] = match r["kind"].as_str() {
+            Some("deal") => &["amount", "expectedCloseDate"],
+            Some("company") => &["domain", "industry"],
+            Some("contact") => &["companyId", "title"],
+            _ => return Err("Unsupported record"),
+        };
+        for k in checks {
+            if d[*k].as_str().unwrap_or("").is_empty() {
+                items.push(format!(
+                    "Check the {} for this record",
+                    match *k {
+                        "companyId" => "linked company",
+                        "expectedCloseDate" => "expected close date",
+                        other => other,
+                    }
+                ));
+            }
+        }
+        if r["kind"] == "deal"
+            && open(&r)
+            && d["expectedCloseDate"]
+                .as_str()
+                .is_some_and(|s| !s.is_empty() && s < ctx["today"].as_str().unwrap_or(""))
+        {
+            items.push("Review the overdue close date".into())
+        }
+        if items.is_empty() {
+            items.push("Review the next internal step".into())
+        }
+        return Ok(json!(items));
+    }
     let kind = match resource {
         "companies" => "company",
         "contacts" => "contact",
@@ -126,10 +167,41 @@ fn handle(ctx: &V) -> Result<V, &'static str> {
         _ => return Err("Procedure unavailable in Workers preview"),
     };
     if ctx["write"] == true {
-        if method != "create" {
-            return Err("Only creation is enabled in this preview");
-        }
+        let mut id = ctx["id"].clone();
+        let mut rev = 0;
         let mut data = input.clone();
+        if method != "create" {
+            let r = records
+                .iter()
+                .find(|r| r["kind"] == kind && r["id"] == input["id"])
+                .ok_or("Record missing")?;
+            id = r["id"].clone();
+            rev = r["rev"].as_u64().ok_or("Invalid revision")?;
+            if input["revision"] != rev {
+                return Err("Record changed. Refresh before saving.");
+            }
+            if method == "archive" || method == "restore" {
+                return Ok(json!({"action":method,"kind":kind,"id":id,"rev":rev}));
+            }
+            let patch = match method {
+                "update" => input["data"].clone(),
+                "setStage" if kind == "deal" => {
+                    json!({"stage":input["stage"],"closedReason":input["closedReason"]})
+                }
+                _ => return Err("Unsupported operation"),
+            };
+            data = r["data"].clone();
+            let current = data.as_object_mut().ok_or("Missing record data")?;
+            for key in ["stageChangedAt", "closedAt", "baseCurrency", "baseAmount"] {
+                current.remove(key);
+            }
+            for (key, value) in patch.as_object().ok_or("Missing changes")? {
+                if key == "amountCents" && value.is_null() {
+                    current.remove("amount");
+                }
+                current.insert(key.clone(), value.clone());
+            }
+        }
         let obj = data.as_object_mut().ok_or("Invalid data")?;
         if let Some(owner) = obj.remove("ownerId") {
             if !owner.is_null() && owner != db["actor"] {
@@ -151,7 +223,7 @@ fn handle(ctx: &V) -> Result<V, &'static str> {
                 );
             }
         }
-        return Ok(json!({"action":"save","kind":kind,"id":ctx["id"],"rev":0,"data":data}));
+        return Ok(json!({"action":"save","kind":kind,"id":id,"rev":rev,"data":data}));
     }
     let detail = method == "byId";
     if !detail && method != "list" && method != "options" {
@@ -194,6 +266,12 @@ fn handle(ctx: &V) -> Result<V, &'static str> {
         }
         if detail {
             row["fields"] = json!([]);
+            row["stageHistory"] = json!(db["stages"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|x| x["record"] == r["id"])
+                .collect::<Vec<_>>());
             return Ok(row);
         }
         if ["owner", "industry", "stage", "company"].iter().any(|key| {

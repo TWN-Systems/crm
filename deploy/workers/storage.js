@@ -27,6 +27,13 @@ const validate = (kind, data) => {
   for (const k of fields[kind])
     row[k] = text(data[k] ?? "", k === "description" ? 4000 : 180);
   guard(row.name || row.firstName, 400, "A name is required");
+  for(const key of ["website","linkedinUrl","twitterUrl","githubUrl"]){
+    if(row[key]){
+      const value=row[key].includes("://")?row[key]:"https://"+row[key];
+      guard(URL.canParse(value)&&["http:","https:"].includes(new URL(value).protocol),400,"Invalid website");
+      row[key]=value;
+    }
+  }
   if (row.domain)
     guard(
       /^[a-z0-9.-]+$/i.test(row.domain),
@@ -95,6 +102,8 @@ export class Workspace {
       .exec(`CREATE TABLE IF NOT EXISTS records(id TEXT PRIMARY KEY,kind TEXT NOT NULL,data TEXT NOT NULL,rev INTEGER NOT NULL,archived INTEGER NOT NULL,updated TEXT NOT NULL,owner TEXT NOT NULL);
  CREATE UNIQUE INDEX IF NOT EXISTS contact_email ON records(lower(json_extract(data,'$.email'))) WHERE kind='contact' AND archived=0 AND json_extract(data,'$.email')!='';
  CREATE TABLE IF NOT EXISTS history(seq INTEGER PRIMARY KEY,record TEXT,action TEXT,at TEXT,actor TEXT);
+ CREATE TABLE IF NOT EXISTS profile(id INTEGER PRIMARY KEY,name TEXT,website TEXT);
+ CREATE TABLE IF NOT EXISTS stages(record TEXT,rev INTEGER,stage TEXT,at TEXT,actor TEXT,reason TEXT,PRIMARY KEY(record,rev));
  CREATE TABLE IF NOT EXISTS files(id TEXT PRIMARY KEY,record TEXT,name TEXT,size INTEGER,ready INTEGER,created TEXT);`);
   }
   rows(sql, ...args) {
@@ -113,6 +122,13 @@ export class Workspace {
     );
   }
   save(input, actor) {
+    if(input.action==="workspace"){
+      const name=text(input.name,100),website=text(input.website,180).replace(/^https:\/\//i,"").replace(/\/$/,"").toLowerCase();
+      guard(name && /^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(website),400,"Enter a workspace name and website domain");
+      this.db.exec("INSERT OR REPLACE INTO profile VALUES(1,?,?)",name,website);
+      this.audit("workspace","update",actor);
+      return json({name,website});
+    }
     const { kind, id, rev, action } = input;
     guard(
       uuid.test(id) &&
@@ -176,9 +192,15 @@ export class Workspace {
       this.links(row);
       if (kind === "deal") {
         const prev = prior && JSON.parse(prior.data);
+        if(prev && prev.stageChangedAt){
+          this.db.exec("INSERT OR IGNORE INTO stages SELECT ?,?,?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM stages WHERE record=?)",id,0,prev.stage,prev.stageChangedAt,null,prev.closedReason??null,id);
+        }
+        if(prev?.stage!==row.stage){
+          this.db.exec("INSERT INTO stages VALUES(?,?,?,?,?,?)",id,rev+1,row.stage,now,actor,row.closedReason||null);
+        }
         row.stageChangedAt =
           prev?.stage === row.stage ? prev.stageChangedAt : now;
-        row.closedAt = isClosedStage(row.stage) ? prev?.closedAt || now : null;
+        row.closedAt = isClosedStage(row.stage) ? prev?.stage === row.stage ? prev.closedAt : now : null;
       }
       this.db.exec(
         "INSERT INTO records VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data,rev=excluded.rev,updated=excluded.updated",
@@ -300,6 +322,8 @@ export class Workspace {
         return json({
           brand,
           actor,
+          profile:this.rows("SELECT name,website FROM profile LIMIT 1")[0]??null,
+          stages:this.rows("SELECT * FROM stages ORDER BY rev DESC"),
           uploads: !!bucket,
           records: this.rows("SELECT records.*, COALESCE(first_save.at,records.updated) AS createdAt FROM records LEFT JOIN (SELECT record,MIN(at) AS at FROM history GROUP BY record) first_save ON first_save.record=records.id ORDER BY updated DESC").map(
             unpack,

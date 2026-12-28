@@ -1,10 +1,10 @@
-# CRM Workers preview
+# CRM on Workers
 
-Use this directory for isolated tests. The existing Worker entry point stays in service.
+Use this directory for the original CRM interface. The parent directory contains the legacy shell and shared storage.
 
-The build takes the Overview, Companies, Contacts and Deals pages from apps/app. It keeps the shared components, styles, navigation, quick switcher and record sheets. It replaces server prefetch with browser queries. Cloudflare Access supplies the header identity. The sign-out action opens the Access logout route.
+The build takes the Overview, Companies, Contacts Deals and General settings pages from apps/app. It keeps the shared components, styles, navigation, quick switcher and record sheets. It replaces server prefetch with browser queries. Cloudflare Access supplies the header identity. The sign-out action opens the Access logout route.
 
-The JavaScript module verifies Access and invokes a Rust WebAssembly module for the supported tRPC procedures. The shared Workspace Durable Object validates and stores each write. The preview configuration creates a separate namespace. It has no production route or R2 binding.
+The JavaScript module verifies Access and invokes a Rust WebAssembly module for the supported tRPC procedures. The shared Workspace Durable Object validates and stores each write. The preview configuration creates a separate namespace. It has no production route. Bind FILES to a separate private R2 bucket for preview uploads.
 
 ## Build and test
 
@@ -23,8 +23,12 @@ node --test test.mjs
 
 For a separate preview use a dedicated Access application and hostname. Configure the audience and issuer. Set CRM_USERS as a secret with the approved comma-separated email addresses. Each approved operator can access both workspaces. Keep run_worker_first enabled. Open /tascloud or /webfold.
 
-## Limits
+## Features and limits
 
-Use synthetic records. The API supports creation, lists, lookups and detail reads for the three record types. It supports AUD only. The creator owns new records. Updates, deletion, attachments, agent actions, custom fields, saved views and settings need additional adapters. The four routes do not cover every navigation link. Unsupported mutations return an error. The preview sends no email and imports no leads.
+Use synthetic records in tests. Production must keep the existing WORKSPACES namespace, FILES bucket, Access bindings and secret allowlist. Compare the new version bindings before moving traffic. Keep the prior version for rollback. Do not deploy the legacy shell from the parent directory.
 
-The dashboard uses UTC dates. It uses the last record update as the stage date. Historical metrics need a stage history before production use. The Worker reads a workspace snapshot per batch. Test larger workloads before rollout.
+The record sheets support edits, private files, internal tasks and notes. The Agent tab runs local Rust rules for missing fields and overdue dates. It creates a task only on operator request. It has no external model, email delivery or waitlist import. General settings update the workspace name and website. CRM currency remains AUD. The active operator owns new records.
+
+The dashboard uses UTC and the stored stage entry timestamp. Ordinary edits preserve this timestamp. SQLite records each new transition in the same transaction as the deal. For an existing deal, the first update preserves its last known stage and timestamp. Earlier transitions cannot be recovered from generic save events.
+
+The Worker reads a workspace snapshot per batch. The CRM does not provide the upstream model catalogue, external research, custom field configuration or saved views. Test larger workloads before increasing the record limits.
