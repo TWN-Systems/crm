@@ -1,3 +1,4 @@
+import { prepare, review, visible } from "./audit-evidence.mjs";
 import { incoming } from "./mailbox.js";
 import { handoff, initSync } from "./build/crm_workfold.js";
 import wasm from "./build/crm_workfold_bg.wasm";
@@ -88,6 +89,10 @@ export function sales(store, brand, input, actor) {
 		"CREATE TABLE IF NOT EXISTS inbox(id TEXT PRIMARY KEY,data TEXT,archived INTEGER,draft TEXT,rev INTEGER,updated TEXT); CREATE TABLE IF NOT EXISTS project_metrics(project TEXT, day TEXT, payload TEXT, PRIMARY KEY(project,day)); CREATE TABLE IF NOT EXISTS project_days(day TEXT PRIMARY KEY,data TEXT); CREATE TABLE IF NOT EXISTS sales_orders(ref TEXT PRIMARY KEY, data TEXT,actor TEXT);",
 	);
 	const { op } = input;
+	if (op === "auditPreview" || op === "auditAttach") {
+		prepare(store);
+		return review(store, brand, input, actor);
+	}
 	if (op === "snapshot") {
 		if (actor !== "scheduler" || !input.data?.projects?.length) return fail();
 		db.exec(
@@ -151,6 +156,7 @@ export function sales(store, brand, input, actor) {
 		return json({ ok: true });
 	}
 	if (op === "view") {
+		prepare(store);
 		const current =
 			rows("SELECT * FROM project_days ORDER BY day DESC LIMIT 1").map(
 				parse,
@@ -188,6 +194,7 @@ export function sales(store, brand, input, actor) {
 		return json({
 			brand,
 			metrics,
+			audits: visible(store),
 			reviewer: env.BUGDROP_HOME,
 			org: env.SALES_ORG,
 			current,
