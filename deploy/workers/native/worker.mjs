@@ -1,3 +1,4 @@
+import {serveMcp} from "./mcp.js";
 import { authorize, route, read } from "../storage.js";
 import { OPEN_DEAL_STAGES } from "../../../packages/db/src/deal-stage.ts";
 import { dispatch, initSync } from "./build/crm_edge.js";
@@ -104,8 +105,19 @@ async function rpc(req, env, email, url, brand, procedures) {
 async function serve(req, env) {
 	const url = new URL(req.url);
 	if (url.origin !== "https://" + env.CRM_HOST) return deny();
-	const email = await authorize(req, env);
+	const own = env.CRM_BRAND;
+	if (own && !["webfold","tascloud"].includes(own)) return deny();
+	const mcp = url.pathname === "/mcp";
+	if (mcp && (!own || !env.MCP_AUD)) return deny(404);
+	const email = await authorize(req, mcp ? {...env, ACCESS_AUD:env.MCP_AUD} : env);
 	if (!email) return deny();
+	if (mcp) return serveMcp(req, env, email);
+	if (env.LEGACY) env = {...env, snapshotProof:req.headers.get("cf-access-jwt-assertion")};
+	if (own) {
+		const pathBrand = url.pathname.match(/^\/(?:api\/(?:trpc\/)?)?(webfold|tascloud)(?:[./]|$)/)?.[1];
+		if (pathBrand && pathBrand !== own) return deny(404);
+		if (!pathBrand && !/^\/(?:api\/|_next\/|[a-zA-Z0-9.-]*$)/.test(url.pathname)) return deny(404);
+	}
 	if (!["GET", "POST"].includes(req.method)) return deny(405);
 	const record = url.pathname.match(
 		/^\/api\/(webfold|tascloud)\/record\/([0-9a-f-]{36})$/,
@@ -162,7 +174,7 @@ async function serve(req, env) {
 	if (url.pathname === "/api/me")
 		return Response.json({ email, name: email, image: null });
 	if (url.pathname === "/")
-		return Response.redirect(url.origin + "/webfold", 302);
+		return Response.redirect(url.origin + "/" + (own || "webfold"), 302);
 	if (url.pathname.startsWith("/api/")) return deny(404);
 	return env.ASSETS.fetch(req);
 }

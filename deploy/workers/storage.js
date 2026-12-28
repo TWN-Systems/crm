@@ -1,3 +1,4 @@
+import { restore, snapshot } from "./native/split.js";
 import {reviewRequest} from "./native/reviews.js";
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import { fields, kinds, stages, types, isClosedStage } from "./model.js";
@@ -96,6 +97,7 @@ function unpack(row) {
 }
 export class Workspace {
   constructor(ctx, env) {
+    this.id = ctx.id;
     this.db = ctx.storage.sql;
     this.store = ctx.storage;
     this.env = env;
@@ -246,6 +248,17 @@ export class Workspace {
       const { pathname } = new URL(req.url),
         [, prefix, brand, part, file] = pathname.split("/"),
         actor = req.headers.get("x-crm-actor");
+      if (this.env.CRM_BRAND) {
+        const id = name => this.env.WORKSPACES.idFromName("crm-v1:" + name).toString();
+        if (this.env.CRM_BRAND === "webfold" && pathname === "/internal/tascloud" && this.env.SNAPSHOT_AUD) {
+          guard(this.id.toString() === id("tascloud"),403);
+          const proof = new Request("https://snapshot.invalid", {headers:{"cf-access-jwt-assertion":req.headers.get("x-crm-snapshot") || ""}});
+          guard(await authorize(proof,{...this.env, ACCESS_AUD:this.env.SNAPSHOT_AUD}),403);
+          return json(snapshot(this));
+        }
+        guard(brand === this.env.CRM_BRAND && this.id.toString() === id(brand),403);
+        if (brand === "tascloud" && this.env.LEGACY) await restore(this,req);
+      }
       guard(actor && prefix === "api" && brands.includes(brand));
       const bucket = this.env.FILES;
       if (part === "files") {
@@ -400,7 +413,7 @@ export async function route(req, env, user) {
   const brand = u.pathname.match(
     /^\/api\/(webfold|tascloud)(?:\/reviews|\/files(?:\/[0-9a-f-]{36})?)?$/,
   )?.[1];
-  if (!brand || u.search) return new Response(null, { status: 404 });
+  if (!brand || (env.CRM_BRAND && env.CRM_BRAND !== brand) || u.search) return new Response(null, { status: 404 });
   if (
     req.method !== "GET" &&
     (req.method !== "POST" ||
@@ -411,6 +424,8 @@ export async function route(req, env, user) {
   const headers = new Headers({ "x-crm-actor": user });
   for (const k of ["content-type", "x-record", "x-name"])
     if (req.headers.has(k)) headers.set(k, req.headers.get(k));
+  if (env.LEGACY && env.snapshotProof)
+    headers.set("x-crm-snapshot", env.snapshotProof);
   const ns = env.WORKSPACES;
   return ns
     .get(ns.idFromName("crm-v1:" + brand), { locationHint: "oc" })

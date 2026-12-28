@@ -1,0 +1,58 @@
+import { read, route } from "../storage.js";
+
+const fields = {
+	list_reviews: ["List your pending review IDs", {}],
+	read_review: ["Read anonymised fields for one pending review", {job:{type:"string",format:"uuid"}}],
+	workspace_counts: ["Count active records without customer details", {}],
+};
+
+export async function serveMcp(req, env, email) {
+	if(req.method !== "POST") return new Response(null,{status:405});
+	if(req.headers.has("origin") && req.headers.get("origin") !== new URL(req.url).origin)
+		return new Response(null,{status:403});
+	if(req.headers.get("content-type")?.split(";")[0] !== "application/json")
+		return new Response(null,{status:415});
+	let call;
+	try { call = JSON.parse(await (await read(req,16384)).text()); }
+	catch { return new Response(null,{status:400}); }
+	if(call?.jsonrpc!=="2.0" || typeof call.method!=="string")
+		return new Response(null,{status:400});
+	if(call.id===undefined) return new Response(null,{status:202});
+	const reply = (result,error) => Response.json({jsonrpc:"2.0",id:call.id,result,error});
+	const brand = env.CRM_BRAND;
+	if(call.method==="initialize"){
+		const requested=call.params?.protocolVersion;
+		return reply({protocolVersion:["2025-03-26","2025-06-18","2025-11-25"].includes(requested)?requested:"2025-06-18",
+			capabilities:{tools:{}},serverInfo:{name:"crm-"+brand,version:"1.0.0"}});
+	}
+	if(call.method==="ping")return reply({});
+	if(call.method==="tools/list")return reply({tools:Object.entries(fields).map(([name,[description,properties]])=>({
+		name,description:brand+" "+description,inputSchema:{type:"object",properties,required:Object.keys(properties),additionalProperties:false},
+		annotations:{readOnlyHint:true,destructiveHint:false,openWorldHint:false}
+	}))});
+	if(call.method!=="tools/call") return reply(undefined,{code:-32601,message:"Method not found"});
+	const name=call.params?.name;
+	const args=call.params?.arguments??{};
+	if(!Object.hasOwn(fields,name) || typeof args!=="object" || Array.isArray(args) ||
+		Object.keys(args).some(k=>!Object.hasOwn(fields[name][1],k)) ||
+		(name==="read_review" && (typeof args.job!=="string" || !/^[0-9a-f-]{36}$/.test(args.job))))
+		return reply(undefined,{code:-32602,message:"Invalid tool or arguments"});
+	const origin = new URL(req.url).origin;
+	const base = origin+"/api/"+brand;
+	const summary=name==="workspace_counts";
+	const request=summary?new Request(base):new Request(base+"/reviews",{method:"POST",
+		headers:{origin,"x-crm-action":"write","content-type":"application/json"},
+		body:JSON.stringify({op:name==="list_reviews"?"list":"read",job:args.job})});
+	const result = (text,isError=false)=>reply({content:[{type:"text",text}],isError});
+	const res=await route(request,env,email);
+	if(!res.ok)return result("Open your workspace first or check review availability.",true);
+	const value=await res.json();
+	if(summary){
+		const counts={company:0,contact:0,deal:0,activity:0};
+		for(const row of value.records) if(!row.archived&&Object.hasOwn(counts,row.kind))counts[row.kind]++;
+		return result(JSON.stringify({brand,counts}));
+	}
+	if(value.nexusTask)return result("Use the VPN harness for linked reviews.",true);
+	delete value.nexusTask;
+	return result(JSON.stringify(value));
+}

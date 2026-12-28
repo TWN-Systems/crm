@@ -32,3 +32,13 @@ The record sheets support edits, private files, internal tasks and notes. The Ag
 The dashboard uses UTC and the stored stage entry timestamp. Ordinary edits preserve this timestamp. SQLite records each new transition in the same transaction as the deal. For an existing deal, the first update preserves its last known stage and timestamp. Earlier transitions cannot be recovered from generic save events.
 
 The Worker reads a workspace snapshot per batch. The CRM does not provide the upstream model catalogue, external research, custom field configuration or saved views. Test larger workloads before increasing the record limits.
+
+## Separate deployments
+
+Use one Worker per brand. Set CRM_BRAND to webfold or tascloud, CRM_HOST to the matching host, and ACCESS_AUD to its unique GitHub Access audience. Use separate static manifests, SQLite namespaces, and owner allowlists. Keep run_worker_first enabled and workers.dev disabled. R2 files retain brand-specific keys in the existing private bucket.
+
+For the initial cutover, bind LEGACY on the new Tasmanian Cloud deployment to the previous Worker’s Workspace class. Set SNAPSHOT_AUD on the previous Worker to the new Tasmanian Cloud browser audience. Only an authenticated browser data request can import the old records. The destination commits all tables and its completion marker atomically. Pending reviews are excluded. Remove LEGACY and SNAPSHOT_AUD together after comparing records. Keep the original copy until separately approved for removal.
+
+The optional read-only /mcp route requires a distinct MCP_AUD from a separate path-specific Access application. It provides workspace_counts, list_reviews and read_review. Linked reviews and proposals stay on the operator’s local bridge. Never enable anonymous fallback.
+
+Run node --test native/split.test.mjs from deploy/workers after building the native bundle.

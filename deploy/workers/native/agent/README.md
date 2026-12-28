@@ -13,10 +13,10 @@ Run `crm-review crm.example.org webfold --check` and the equivalent for tascloud
 Install Rust, curl, cloudflared and Codex CLI. Run this command from this directory on the operator's computer. Replace the example hostname.
 
 ```sh
-sh connect.sh crm.example.org
+sh connect.sh crm.example.org crm.example.net
 ```
 
-Complete GitHub Access in your browser. Restart Codex to load both registrations. Use your normal Codex sign-in. A separate OpenAI API key is unnecessary for this workflow. Renew Access with cloudflared access login when the session expires.
+Complete GitHub Access for each host in your browser. Restart Codex to load both registrations. Use your normal Codex sign-in. A separate OpenAI API key is unnecessary for this workflow. Renew Access with cloudflared access login when the session expires.
 
 ## Connect Telos
 
@@ -29,7 +29,7 @@ args = ["crm.example.org", "webfold"]
 
 [mcp_servers.crm_tascloud]
 command = "/absolute/path/to/crm-review"
-args = ["crm.example.org", "tascloud"]
+args = ["crm.example.net", "tascloud"]
 ```
 
 ## Optional Nexus context
