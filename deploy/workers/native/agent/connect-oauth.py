@@ -29,11 +29,20 @@ def configure(path):
     output = prefix + raw
     for name, url in SERVERS.items():
         entry = cfg.get("mcp_servers", {}).get(name)
+        generated = f'[mcp_servers.{name}]\nurl = "{url}"\n'
+        legacy = generated + f'oauth_resource = "{url}"\n'
+        crm = name.startswith("crm-")
         if entry is None:
-            output += f'\n[mcp_servers.{name}]\nurl = "{url}"\noauth_resource = "{url}"\n'
-        elif entry.get("url") != url or entry.get("oauth_resource") != url or entry.get("enabled") is False:
+            output += "\n" + (generated if crm else legacy)
+        elif crm and entry == {"url": url, "oauth_resource": url} and output.count(legacy) == 1:
+            output = output.replace(legacy, generated, 1)
+        elif entry.get("url") != url or entry.get("oauth_resource") != (None if crm else url) or entry.get("enabled") is False:
             raise ValueError(f"Existing {name} differs. Preserve the VPN bridge with a separate CODEX_HOME.")
-    tomllib.loads(output)
+    updated = tomllib.loads(output)
+    for name, url in SERVERS.items():
+        entry = updated["mcp_servers"][name]
+        if entry.get("url") != url or (name.startswith("crm-") and "oauth_resource" in entry):
+            raise ValueError(f"Check the resource for {name} in a separate profile.")
     if output != raw:
         tmp = path.with_name("config.toml.captable-new")
         with os.fdopen(os.open(tmp,os.O_WRONLY|os.O_EXCL|os.O_CREAT,0o600),"w") as f:
