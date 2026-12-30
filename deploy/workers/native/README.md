@@ -58,3 +58,20 @@ Work orders are internal review exports using the upstream WorkOrder constructor
 The WorkOrder module is compiled from webfold-ai/workorder-types revision cab2e52cab79bb036d557589c4e28fd853403e83 with a build-time digest check and its MIT license in workfold/LICENSE. The narrow module avoids unrelated native dependencies.
 
 mailbox.js adapts the HTML-to-text helper and mailbox conventions of cloudflare/agentic-inbox revision 48039bb6785af34e592c2966f87cde2b255c4c80, Copyright 2026 Cloudflare, Inc., under AGENTIC-INBOX-LICENSE. The adapter uses JavaScript, plain text only and CRM-specific validation. Project snapshots and repository views are independent implementations informed by the features of worbee/metribay and dmaurelc/gitcontrol.
+
+## Agent-supplied commercial evidence (sandbox)
+
+The brand Worker can delegate a specific Stripe evidence request without a Stripe API key or direct Stripe integration. The separate `/mcp/evidence` endpoint is disabled unless all of the following bindings exist:
+
+- `CRM_STRIPE_MODE=test` (live mode is refused).
+- `CRM_STRIPE_ACCOUNT` is the authorised brand's specific Stripe sandbox account ID. Do not share account bindings across brands.
+- `MCP_EVIDENCE_AUD` is a distinct Access application audience for the exact `/mcp/evidence` path. It cannot equal either browser or ordinary MCP audience.
+- `CRM_EVIDENCE_AGENTS` is a private comma-separated allowlist of authorised agent identities. The browser operator allowlist remains separate.
+
+An authenticated record owner sends a JSON POST to `/api/<brand>/evidence` with the same origin and `x-crm-action: write`. The `request` operation takes `requestId` (UUID), `recordId`, `recordRevision`, `agent`, `kind` and `objectId`. Supported kinds are invoice, payment_intent and balance_transaction. The owner must supply the exact provider object ID; the CRM does not guess an identity from a name. The request expires after one hour. An authorised agent connects using the separate evidence MCP audience, calls `list_evidence_requests`, reads the specific object using its separately authorised Stripe MCP read-only tools, and calls `submit_evidence_draft`. No Stripe secrets or raw invoices enter the CRM. Observation fields are the exact account, test mode, object ID and kind, exact integer minor-unit amount as a string, amount field, currency, status, object creation epoch seconds, and observation epoch milliseconds. A retry with the same draft is idempotent; a changed draft is refused.
+
+The owner can `read`, `list`, `cancel`, `acknowledge` or `reject` evidence. A record revision change blocks acknowledgement. An acknowledged observation is still agent-asserted: it is not a provider-signed ledger event or a reconciliation. No action changes a deal, pipeline amount, forecast, sales metric, invoice, payment or customer. Evidence stays in the existing brand-specific SQLite Durable Object. Agents never receive record names, emails or unrelated evidence.
+
+The owner-only `export` operation returns `crm-commercial-evidence/v1`, with brand, source account, mode, owner, record revision, request identity, status, and complete draft. This is the contract for a later migration that verifies the same authorised owner, brand, account and record revision before import. The old Tas Cloud cutover in split.js remains unchanged. No evidence import or production migration is enabled here.
+
+Build the native Worker and run `node --test native/evidence.test.mjs` from deploy/workers. This uses synthetic identities, JWTs, records and observations in local Workerd/SQLite. A real Stripe MCP read, Access application setup, operator UI, and provider corroboration remain separate release gates.

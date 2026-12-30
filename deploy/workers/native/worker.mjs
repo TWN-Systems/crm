@@ -1,6 +1,8 @@
 import { github } from "./sales.js";
 import { page, client } from "./sales-ui.js";
 import { serveMcp } from "./mcp.js";
+import { serveEvidenceMcp } from "./evidence-mcp.js";
+import { evidenceEnabled } from "./evidence.js";
 import { authorize, route, read } from "../storage.js";
 import { OPEN_DEAL_STAGES } from "../../../packages/db/src/deal-stage.ts";
 import { dispatch, initSync } from "./build/crm_edge.js";
@@ -110,13 +112,17 @@ async function serve(req, env) {
 	const own = env.CRM_BRAND;
 	if (own && !["webfold", "tascloud"].includes(own)) return deny();
 	const mcp = url.pathname === "/mcp";
+	const evidenceMcp = url.pathname === "/mcp/evidence";
+	if (evidenceMcp && !evidenceEnabled(env)) return deny(404);
 	if (mcp && (!own || !env.MCP_AUD)) return deny(404);
 	const email = await authorize(
 		req,
+		evidenceMcp ? { ...env, ACCESS_AUD: env.MCP_EVIDENCE_AUD, CRM_USERS: env.CRM_EVIDENCE_AGENTS } :
 		mcp ? { ...env, ACCESS_AUD: env.MCP_AUD } : env,
 	);
 	if (!email) return deny();
 	if (mcp) return serveMcp(req, env, email);
+	if (evidenceMcp) return serveEvidenceMcp(req, env, email);
 	if (env.LEGACY)
 		env = { ...env, snapshotProof: req.headers.get("cf-access-jwt-assertion") };
 	if (
@@ -212,7 +218,7 @@ async function serve(req, env) {
 		});
 	}
 	if (
-		/^\/api\/(webfold|tascloud)(?:\/reviews|\/files(?:\/[0-9a-f-]{36})?)?$/.test(
+		/^\/api\/(webfold|tascloud)(?:\/reviews|\/evidence|\/files(?:\/[0-9a-f-]{36})?)?$/.test(
 			url.pathname,
 		)
 	)

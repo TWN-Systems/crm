@@ -1,3 +1,4 @@
+import { evidence } from "./native/evidence.js";
 import { github, sales } from "./native/sales.js";
 import { restore, snapshot } from "./native/split.js";
 import {reviewRequest} from "./native/reviews.js";
@@ -109,7 +110,9 @@ export class Workspace {
  CREATE TABLE IF NOT EXISTS reviews(record TEXT,actor TEXT,rev INTEGER,job TEXT UNIQUE,expires INTEGER,task TEXT,decision TEXT,PRIMARY KEY(record,actor));
  CREATE TABLE IF NOT EXISTS profile(id INTEGER PRIMARY KEY,name TEXT,website TEXT);
  CREATE TABLE IF NOT EXISTS stages(record TEXT,rev INTEGER,stage TEXT,at TEXT,actor TEXT,reason TEXT,PRIMARY KEY(record,rev));
- CREATE TABLE IF NOT EXISTS files(id TEXT PRIMARY KEY,record TEXT,name TEXT,size INTEGER,ready INTEGER,created TEXT);`);
+ CREATE TABLE IF NOT EXISTS files(id TEXT PRIMARY KEY,record TEXT,name TEXT,size INTEGER,ready INTEGER,created TEXT);
+ CREATE TABLE IF NOT EXISTS commercial_evidence(id TEXT PRIMARY KEY,record TEXT NOT NULL,rev INTEGER NOT NULL,owner TEXT NOT NULL,agent TEXT NOT NULL,account TEXT NOT NULL,kind TEXT NOT NULL,object TEXT NOT NULL,created INTEGER NOT NULL,expires INTEGER NOT NULL,status TEXT NOT NULL,draft TEXT,reviewed INTEGER);
+ CREATE INDEX IF NOT EXISTS commercial_evidence_actor ON commercial_evidence(agent,status,expires);`);
   }
   rows(sql, ...args) {
     return this.db.exec(sql, ...args).toArray();
@@ -266,6 +269,11 @@ export class Workspace {
         if (brand === "tascloud" && this.env.LEGACY) await restore(this,req);
       }
       guard(actor && prefix === "api" && brands.includes(brand));
+      if (part === "evidence" && this.env.CRM_BRAND) {
+        guard(req.method==="POST" && req.headers.get("content-type")==="application/json",403);
+        const input=JSON.parse(await (await read(req,16384)).text());
+        return this.store.transactionSync(()=>evidence(this,input,actor,req.headers.get("x-crm-channel")));
+      }
       if (part === "sales" && this.env.CRM_BRAND) {
         const input=req.method==="GET"?{op:"view"}:JSON.parse(await (await read(req,262144)).text());
         if(input?.op==="sync" && this.env.SALES_ORG){
@@ -428,12 +436,12 @@ export async function authorize(req, env) {
     return null;
   }
 }
-export async function route(req, env, user) {
+export async function route(req, env, user, channel = "browser") {
   const u = new URL(req.url);
   if (!user || u.origin !== "https://" + env.CRM_HOST)
     return new Response("Access required", { status: 403 });
   const brand = u.pathname.match(
-    /^\/api\/(webfold|tascloud)(?:\/sales|\/reviews|\/files(?:\/[0-9a-f-]{36})?)?$/,
+    /^\/api\/(webfold|tascloud)(?:\/sales|\/reviews|\/evidence|\/files(?:\/[0-9a-f-]{36})?)?$/,
   )?.[1];
   if (!brand || (env.CRM_BRAND && env.CRM_BRAND !== brand) || u.search) return new Response(null, { status: 404 });
   if (
@@ -443,7 +451,7 @@ export async function route(req, env, user) {
       req.headers.get("x-crm-action") !== "write")
   )
     return new Response(null, { status: 403 });
-  const headers = new Headers({ "x-crm-actor": user });
+  const headers = new Headers({ "x-crm-actor": user, "x-crm-channel": channel });
   for (const k of ["content-type", "x-record", "x-name"])
     if (req.headers.has(k)) headers.set(k, req.headers.get(k));
   if (env.LEGACY && env.snapshotProof)
