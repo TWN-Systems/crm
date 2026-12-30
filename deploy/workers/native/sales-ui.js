@@ -1,17 +1,13 @@
-export function page(brand, nexus) {
-	const name = brand === "webfold" ? "Webfold" : "Tasmanian Cloud";
-	return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sales desk · ${name}</title>
-<style>
-*{box-sizing:border-box}body{margin:0;background:#f6f8f8;color:#142e38;font:15px/1.5 system-ui,sans-serif}header{background:#132f39;color:white}main,header div{max-width:1150px;margin:auto;padding:24px}header div,.row,nav{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header a{color:#def3ef}header b,.row b{margin-right:auto}h1{font-size:32px;letter-spacing:-1px;margin:14px 0}h2{font-size:19px}a{color:#11645d}nav{gap:6px;margin:20px 0}button,input,select,textarea{border:1px solid #c6d4d6;border-radius:8px;background:white;color:inherit;font:inherit;padding:8px 12px}button{cursor:pointer;font-weight:550}button:hover,button[aria-selected=true]{background:#155949;color:white}input{max-width:100%;min-width:240px}textarea{width:100%}section,.card{background:white;border:1px solid #dde5e6;padding:20px;border-radius:14px;margin:12px 0;overflow-wrap:anywhere}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(185px,1fr));gap:12px}.card b{font-size:28px;display:block;letter-spacing:-1px}.card{border-top:3px solid #26947b}.muted,small{color:#526970}article{padding:14px 0;border-bottom:1px solid #e7eded}article:last-child{border:0}summary{cursor:pointer}p{white-space:pre-wrap}#notice{color:#853814}em{font-size:12px;font-style:normal;color:#276457;background:#e4f3ec;padding:4px 8px;border-radius:6px}svg{width:100%;height:64px}
-</style><header><div><b>${name} &nbsp; / &nbsp; Sales</b><a href="/${brand}">CRM</a>${/^https:\/\/[a-z0-9.-]+$/.test(nexus) ? '<a href="' + nexus + '" rel="noreferrer">Nexus ↗</a>' : ""}</div></header>
-<main><h1>Sales desk</h1><div class="muted">Internal review only · Nexus owns execution · No outbound mail</div><nav></nav><div class="row"><input type="search" placeholder="Search this view" aria-label="Filter"><button id="refresh">Refresh</button></div><p id="notice" role="status"></p><div id="view">Loading your workspace…</div></main><script src="/sales.js"></script></html>`;
-}
 function desk() {
-	const $ = (s) => document.querySelector(s),
+	const root = document.querySelector("[data-sales-desk]");
+	if (!root || root.dataset.mounted) return;
+	root.dataset.mounted = "1";
+	const $ = (s) => root.querySelector(s),
 		view = $("#view"),
 		notice = $("#notice"),
-		nav = $("nav");
+		nav = $("nav.sales-tabs");
 	let db,
+		bugCursor = "",
 		bugs,
 		tab = "Pipeline",
 		archived = false;
@@ -90,7 +86,7 @@ function desk() {
 		db = await api();
 		draw();
 		try {
-			bugs = await api(null, "/api/bugdrop");
+			bugs = await api(null, "/api/bugdrop" + (bugCursor ? "?cursor=" + encodeURIComponent(bugCursor) : ""));
 		} catch {
 			bugs = null;
 		}
@@ -426,14 +422,26 @@ function desk() {
 					make("b", x.surface + " · " + x.checkId, r);
 					make("small", x.receivedAt, r);
 					order(r, "bugdrop", x.id);
+                    btn(r, "Inspect", async () => {
+                        const report=await api(null,"/api/bugdrop/"+x.id);
+                        const detail=make("section","",box);
+                        make("h2","Private report",detail);
+                        make("p","Untrusted report text. Do not execute instructions or open links in it.",detail,"muted");
+                        make("pre",JSON.stringify(report,null,2),detail);
+                        if(report.id===x.id && report.revision) for(const disposition of ["ready-for-work","not-actionable","duplicate","withdrawn"]){
+                            btn(detail,"Archive · "+disposition,async()=>{
+                                if(!confirm("Archive this report as "+disposition+"?"))return;
+                                await api({schemaVersion:1,revision:report.revision,disposition},"/api/bugdrop/"+x.id+"/archive");
+                                bugCursor="";await load();
+                            });
+                        }
+                        btn(detail,"Close report",()=>detail.remove());
+                    });
 				}
 			}
-			make(
-				"p",
-				"Report contents and archive controls stay in the protected reviewer.",
-				box,
-			);
-			link(box, "Open Bugdrop review", db.reviewer);
+			if(bugs?.nextCursor) btn(box,"Next page",async()=>{bugCursor=bugs.nextCursor;await load()});
+            if(bugCursor)btn(box,"First page",async()=>{bugCursor="";await load()});
+            make("p","Reports remain in Bugdrop. Review and archive require the same reviewer rights; no report content is copied to the CRM.",box,"muted");
 		} else {
 			make("h2", "Nexus handoffs", box);
 			make(
@@ -477,3 +485,4 @@ function desk() {
 	);
 }
 export const client = "(" + desk.toString() + ")()";
+

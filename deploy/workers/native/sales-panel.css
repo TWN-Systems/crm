@@ -1,0 +1,19 @@
+.sales-desk{display:grid;gap:16px;min-width:0;overflow-wrap:anywhere}
+.sales-desk .sales-tabs,.sales-desk .row,.sales-desk .sales-toolbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.sales-desk .sales-tabs{border-bottom:1px solid var(--border);padding-bottom:8px}
+.sales-desk button,.sales-desk input,.sales-desk textarea{border:1px solid var(--border);background:var(--background);color:var(--foreground);border-radius:6px;padding:7px 12px;font:inherit;min-height:34px}
+.sales-desk button:hover,.sales-desk button[aria-selected=true]{background:var(--muted);color:var(--foreground)}
+.sales-desk button:disabled{opacity:.5}
+.sales-desk button:focus-visible,.sales-desk input:focus-visible{outline:2px solid var(--ring)}
+.sales-desk .row b{margin-right:auto}
+.sales-desk .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(155px,1fr));gap:12px}
+.sales-desk section,.sales-desk .card{background:var(--card);color:var(--card-foreground);border:1px solid var(--border);border-radius:8px;padding:16px;margin:10px 0}
+.sales-desk .card b{display:block;font-size:24px}
+.sales-desk h2{font-size:18px;font-weight:600;margin-bottom:12px}
+.sales-desk article{padding:12px 0;border-bottom:1px solid var(--border)}
+.sales-desk article:last-child{border:0}
+.sales-desk a{text-decoration:underline;text-underline-offset:3px}
+.sales-desk .muted,.sales-desk small{color:var(--muted-foreground)}
+.sales-desk pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:380px;overflow:auto;background:var(--muted);padding:12px;border-radius:6px}
+.sales-desk textarea{width:100%}
+.sales-desk svg{width:100%;height:64px}

@@ -1,5 +1,5 @@
 import { github } from "./sales.js";
-import { page, client } from "./sales-ui.js";
+import { client } from "./sales-ui.js";
 import { serveMcp } from "./mcp.js";
 import { authorize, route, read } from "../storage.js";
 import { OPEN_DEAL_STAGES } from "../../../packages/db/src/deal-stage.ts";
@@ -134,9 +134,7 @@ async function serve(req, env) {
 		return Response.json((await r.json()).migration ?? { verified: false });
 	}
 	if (own && req.method === "GET" && url.pathname === "/sales")
-		return new Response(page(own, env.NEXUS_HOME), {
-			headers: { "content-type": "text/html; charset=utf-8" },
-		});
+		return Response.redirect(url.origin + "/" + own + "/sales", 302);
 	if (own && req.method === "GET" && url.pathname === "/sales.js")
 		return new Response(client, {
 			headers: { "content-type": "text/javascript; charset=utf-8" },
@@ -145,19 +143,22 @@ async function serve(req, env) {
 		const target = url.origin + "/api/" + own + "/sales";
 		return route(new Request(target, req), env, email);
 	}
-	if (own && req.method === "GET" && url.pathname === "/api/bugdrop") {
-		if (!env.BUGDROP) return deny(503);
-		const response = await env.BUGDROP.fetch(
-			"https://crm-review.internal/" + own,
-			{
-				headers: {
-					"X-CRM-Assertion": req.headers.get("cf-access-jwt-assertion"),
-				},
-			},
-		);
-		if (!response.ok) return deny(response.status);
-		return Response.json(await response.json());
-	}
+    const bug = url.pathname.match(/^\/api\/bugdrop(?:\/([a-f0-9]{64})(?:\/(archive))?)?$/);
+    if (own && bug) {
+        if(!env.BUGDROP)return deny(503);
+        const [,id,action]=bug;
+        if(url.search&&(id||!/^\?cursor=[a-f0-9]{64}$/.test(url.search)))return deny(400);
+        let body;
+        if(action){
+            if(req.method!=="POST"||req.headers.get("origin")!==url.origin||req.headers.get("x-crm-action")!=="write"||req.headers.get("content-type")!=="application/json")return deny();
+            try{body=await (await read(req,1024)).text();JSON.parse(body)}catch{return deny(400)}
+        }else if(req.method!=="GET")return deny(405);
+        const response=await env.BUGDROP.fetch("https://crm-review.internal/"+own+(id?"/"+id:"")+(action?"/"+action:"")+url.search,{
+            method:action?"POST":"GET",headers:{"X-CRM-Assertion":req.headers.get("cf-access-jwt-assertion"),...(action?{"Content-Type":"application/json","X-CRM-Action":"write","Origin":url.origin}:{})},body
+        });
+        if(!response.ok)return deny(response.status);
+        return Response.json(await response.json());
+    }
 	if (own) {
 		const pathBrand = url.pathname.match(
 			/^\/(?:api\/(?:trpc\/)?)?(webfold|tascloud)(?:[./]|$)/,
@@ -260,11 +261,7 @@ export default {
 			const nonce = crypto.randomUUID();
 			scripts = " 'nonce-" + nonce + "'";
 			let html = await r.text();
-			if (env.CRM_BRAND && new URL(req.url).pathname !== "/sales")
-				html = html.replace(
-					"</body>",
-					'<script>addEventListener("load",()=>{const a=document.createElement("a");a.href="/sales";a.textContent="Sales desk ↗";a.style.cssText="position:fixed;bottom:18px;right:20px;color:white;background:#193b47;padding:9px 16px;font:600 14px system-ui;border-radius:8px;z-index:35";document.body.append(a)})</script></body>',
-				);
+
 			body = html.replaceAll("<script", '<script nonce="' + nonce + '"');
 			for (const name of ["content-length", "etag", "content-encoding"])
 				headers.delete(name);
@@ -278,3 +275,4 @@ export default {
 		return new Response(body, { status: r.status, headers });
 	},
 };
+

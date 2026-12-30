@@ -129,15 +129,36 @@ execFileSync(process.execPath, ["style.mjs"], { cwd: dest, stdio: "inherit" });
 put(
 	"components/app-icon-rail.tsx",
 	change(
-		read("components/app-icon-rail.tsx"),
+		read("components/app-icon-rail.tsx").replace('{ title: "Settings", href: "/settings"', '{ title: "Sales & feedback", href: "/sales", icon: Partnership, match: "prefix" },\n\t{ title: "Settings", href: "/settings"'),
 		/ITEMS\.map\(/g,
-		'ITEMS.filter((item)=>["/","/companies","/contacts","/deals","/settings"].includes(item.href)).map(',
+		'ITEMS.filter((item)=>["/","/companies","/contacts","/deals","/sales","/settings"].includes(item.href)).map(',
 	),
 );
 put(
 	"components/app-header.tsx",
 	change(read("components/app-header.tsx"), /<EnrichmentQueue \/>/, ""),
 );
+put(root + "sales/page.tsx", `"use client";
+import {useEffect,useRef} from "react";
+import {PageShell,PageShellHeader,PageShellHeading,PageShellContent} from "@/components/page-shell";
+import {Button} from "@crm/ui/components/button";
+export default function SalesPage(){
+ const host=useRef<HTMLDivElement>(null);
+ useEffect(()=>{
+   const script=document.createElement("script");
+   script.src="/sales.js";script.async=true;
+   host.current?.append(script);
+   return ()=>script.remove();
+ },[]);
+ return <PageShell><PageShellHeader><PageShellHeading>Sales &amp; feedback</PageShellHeading></PageShellHeader><PageShellContent>
+ <div className="sales-desk" data-sales-desk ref={host}>
+ <p className="text-muted-foreground text-sm">Review pipeline, project metrics, inbox and feedback. Work orders remain review-only.</p>
+ <nav className="sales-tabs" aria-label="Sales sections"></nav>
+ <div className="sales-toolbar"><input type="search" aria-label="Filter sales view" placeholder="Search this view"/><Button id="refresh" variant="outline">Refresh</Button></div>
+ <p id="notice" role="status"></p><div id="view" aria-live="polite">Loading workspace…</div></div>
+ </PageShellContent></PageShell>;
+}`);
+fs.appendFileSync(resolve(dest,"app/shared.css"), fs.readFileSync("sales-panel.css","utf8"));
 put("lib/trpc/edge-fetch.ts", fs.readFileSync("edge-fetch.ts", "utf8"));
 put(
 	"components/crm/record-tools.tsx",
@@ -195,3 +216,4 @@ execFileSync(
 		},
 	},
 );
+
