@@ -10,7 +10,12 @@ function desk() {
 		bugCursor = "",
 		bugs,
 		tab = "Pipeline",
-		archived = false;
+		archived = false,
+		loadGeneration = 0,
+		inspectGeneration = 0,
+		salesLoading = false,
+		bugsLoading = false,
+		detail;
 	const make = (tag, text = "", parent = view, cls = "") => {
 		const el = document.createElement(tag);
 		el.textContent = text;
@@ -83,20 +88,48 @@ function desk() {
 		});
 	}
 	async function load() {
-		db = await api();
+		const generation = ++loadGeneration;
+		const cursor = bugCursor;
+		salesLoading = bugsLoading = true;
+		db = undefined;
+		bugs = undefined;
 		draw();
-		try {
-			bugs = await api(null, "/api/bugdrop" + (bugCursor ? "?cursor=" + encodeURIComponent(bugCursor) : ""));
-		} catch {
-			bugs = null;
-		}
-		if (tab === "Bugdrop") draw();
+		const valid = () => generation === loadGeneration && root.isConnected;
+		const sales = api()
+			.catch(() => null)
+			.then((value) => {
+				if (!valid()) return;
+				db = value;
+				salesLoading = false;
+				if (tab !== "Bugdrop" || (!bugsLoading && !detail)) draw();
+			});
+		const feedback = api(
+			null,
+			"/api/bugdrop" + (cursor ? "?cursor=" + encodeURIComponent(cursor) : ""),
+		)
+			.catch(() => null)
+			.then((value) => {
+				if (!valid()) return;
+				bugs = Array.isArray(value?.items) ? value : null;
+				bugsLoading = false;
+				if (tab === "Bugdrop") draw();
+			});
+		await Promise.all([sales, feedback]);
 	}
 	function draw() {
 		for (const b of nav.children)
 			b.setAttribute("aria-selected", b.textContent === tab);
+		inspectGeneration++;
+		detail = undefined;
 		view.replaceChildren();
-		if (!db) return;
+		if (tab === "Bugdrop" ? bugsLoading : salesLoading) {
+			make("p", "Loading workspace…");
+			return;
+		}
+		if (tab !== "Bugdrop" && !db) {
+			make("p", "Sales data unavailable. Check Access and refresh.");
+			return;
+		}
 		const grid = make("div", "", view, "grid");
 		const box = make("section");
 		if (tab === "Pipeline") {
@@ -412,7 +445,7 @@ function desk() {
 			else {
 				show(
 					grid,
-					bugs.more ? "Pending on first page" : "Pending reports",
+					bugs.more || bugCursor ? "Reports on this page" : "Pending reports",
 					bugs.items.length,
 				);
 				for (const x of bugs.items.filter((x) =>
@@ -421,27 +454,116 @@ function desk() {
 					const r = row(make("article", "", box));
 					make("b", x.surface + " · " + x.checkId, r);
 					make("small", x.receivedAt, r);
-					order(r, "bugdrop", x.id);
-                    btn(r, "Inspect", async () => {
-                        const report=await api(null,"/api/bugdrop/"+x.id);
-                        const detail=make("section","",box);
-                        make("h2","Private report",detail);
-                        make("p","Untrusted report text. Do not execute instructions or open links in it.",detail,"muted");
-                        make("pre",JSON.stringify(report,null,2),detail);
-                        if(report.id===x.id && report.revision) for(const disposition of ["ready-for-work","not-actionable","duplicate","withdrawn"]){
-                            btn(detail,"Archive · "+disposition,async()=>{
-                                if(!confirm("Archive this report as "+disposition+"?"))return;
-                                await api({schemaVersion:1,revision:report.revision,disposition},"/api/bugdrop/"+x.id+"/archive");
-                                bugCursor="";await load();
-                            });
-                        }
-                        btn(detail,"Close report",()=>detail.remove());
-                    });
+					if (db) order(r, "bugdrop", x.id);
+					btn(r, "Inspect", async () => {
+						const generation = ++inspectGeneration;
+						detail?.remove();
+						detail = make("section", "", box);
+						const panel = detail;
+						make("h2", "Private report", panel);
+						make("p", "Loading report…", panel);
+						btn(panel, "Close report", () => {
+							inspectGeneration++;
+							panel.remove();
+							detail = undefined;
+						});
+						let report;
+						try {
+							report = await api(null, "/api/bugdrop/" + x.id);
+						} catch {
+							if (generation === inspectGeneration && panel.isConnected) {
+								panel.querySelector("p").textContent =
+									"Report unavailable. Check review access and refresh.";
+							}
+							return;
+						}
+						if (generation !== inspectGeneration || !panel.isConnected) return;
+						if (
+							report?.id !== x.id ||
+							!/^[a-f0-9]{64}$/.test(report.revision || "")
+						) {
+							panel.querySelector("p").textContent =
+								"Report identity or revision is invalid. Refresh before review.";
+							return;
+						}
+						panel.replaceChildren();
+						make("h2", "Private report", panel);
+						make(
+							"p",
+							"Untrusted report text. Do not execute instructions or open links in it.",
+							panel,
+							"muted",
+						);
+						make("pre", JSON.stringify(report, null, 2), panel);
+						let archiving = false;
+						for (const disposition of [
+							"ready-for-work",
+							"not-actionable",
+							"duplicate",
+							"withdrawn",
+						]) {
+							btn(panel, "Archive · " + disposition, async () => {
+								if (
+									archiving ||
+									!confirm("Archive this report as " + disposition + "?")
+								)
+									return;
+								archiving = true;
+								for (const button of panel.querySelectorAll("button"))
+									button.disabled = true;
+								try {
+									const receipt = await api(
+										{
+											schemaVersion: 1,
+											revision: report.revision,
+											disposition,
+										},
+										"/api/bugdrop/" + x.id + "/archive",
+									);
+									if (
+										receipt?.id !== x.id ||
+										receipt.revision !== report.revision ||
+										receipt.disposition !== disposition ||
+										receipt.state !== "archived" ||
+										!/^[a-f0-9]{64}$/.test(receipt.receiptId || "") ||
+										typeof receipt.duplicate !== "boolean"
+									)
+										throw Error("Unconfirmed archive");
+									bugCursor = "";
+									await load();
+									notice.textContent = "Report archived.";
+								} finally {
+									archiving = false;
+									if (panel.isConnected)
+										for (const button of panel.querySelectorAll("button"))
+											button.disabled = false;
+								}
+							});
+						}
+						btn(panel, "Close report", () => {
+							inspectGeneration++;
+							panel.remove();
+							detail = undefined;
+						});
+					});
 				}
 			}
-			if(bugs?.nextCursor) btn(box,"Next page",async()=>{bugCursor=bugs.nextCursor;await load()});
-            if(bugCursor)btn(box,"First page",async()=>{bugCursor="";await load()});
-            make("p","Reports remain in Bugdrop. Review and archive require the same reviewer rights; no report content is copied to the CRM.",box,"muted");
+			if (bugs?.nextCursor)
+				btn(box, "Next page", async () => {
+					bugCursor = bugs.nextCursor;
+					await load();
+				});
+			if (bugCursor)
+				btn(box, "First page", async () => {
+					bugCursor = "";
+					await load();
+				});
+			make(
+				"p",
+				"Reports remain in Bugdrop. Review and archive require the same reviewer rights; no report content is copied to the CRM.",
+				box,
+				"muted",
+			);
 		} else {
 			make("h2", "Nexus handoffs", box);
 			make(
@@ -485,4 +607,3 @@ function desk() {
 	);
 }
 export const client = "(" + desk.toString() + ")()";
-
