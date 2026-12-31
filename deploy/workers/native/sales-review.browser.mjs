@@ -41,7 +41,8 @@ let salesUnavailable = true,
 	archiveMode = "conflict",
 	reports = [a, b],
 	archivePosts = [],
-	inspects = [];
+	inspects = [],
+	listRequests = 0;
 const dealDb = {
 	brand: "tascloud",
 	org: "Tasmanian-Cloud",
@@ -87,7 +88,10 @@ await page.route(/\/api\/bugdrop(?:\/.*)?(?:\?.*)?$/, async (route) => {
 			},
 		});
 	}
-	if (path === "/api/bugdrop")
+	if (path === "/api/bugdrop/health")
+		return route.fulfill({ status: 200, json: { site: "tascloud", schemaVersion: 1, origin: "unknown", window: "retained-inventory", pending: reports.length, archived: 2-reports.length, attempts: reports.length, triageEnabled: true, triage: {attention:0, delivered:reports.length, disabled:0, retry:0, scheduled:0} } });
+	if (path === "/api/bugdrop") {
+		listRequests++;
 		return route.fulfill({
 			status: 200,
 			json: {
@@ -101,6 +105,7 @@ await page.route(/\/api\/bugdrop(?:\/.*)?(?:\?.*)?$/, async (route) => {
 				more: false,
 			},
 		});
+	}
 	const id = path.split("/").at(-1);
 	inspects.push(id);
 	if (id === a) await wait(400);
@@ -128,6 +133,9 @@ try {
 			"RED baseline: private Bugdrop never rendered after unrelated sales 503",
 		);
 	} else {
+		await page.getByText("Retained reports only.", {exact:false}).waitFor();
+		assert.equal(listRequests, 0);
+		await page.getByRole("button", { name: "Open pending reports", exact:true }).click();
 		await first.waitFor();
 		assert.equal(
 			await page

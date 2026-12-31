@@ -9,6 +9,8 @@ function desk() {
 	let db,
 		bugCursor = "",
 		bugs,
+		health,
+		showReports = false,
 		tab = "Pipeline",
 		archived = false,
 		loadGeneration = 0,
@@ -90,9 +92,12 @@ function desk() {
 	async function load() {
 		const generation = ++loadGeneration;
 		const cursor = bugCursor;
+		const reviewTab = tab === "Bugdrop";
+		const wantReports = reviewTab && showReports;
 		salesLoading = bugsLoading = true;
 		db = undefined;
 		bugs = undefined;
+		health = undefined;
 		draw();
 		const valid = () => generation === loadGeneration && root.isConnected;
 		const sales = api()
@@ -103,17 +108,18 @@ function desk() {
 				salesLoading = false;
 				if (tab !== "Bugdrop" || (!bugsLoading && !detail)) draw();
 			});
-		const feedback = api(
-			null,
-			"/api/bugdrop" + (cursor ? "?cursor=" + encodeURIComponent(cursor) : ""),
-		)
-			.catch(() => null)
-			.then((value) => {
-				if (!valid()) return;
-				bugs = Array.isArray(value?.items) ? value : null;
-				bugsLoading = false;
-				if (tab === "Bugdrop") draw();
-			});
+		const feedback = Promise.all([
+			reviewTab ? api(null, "/api/bugdrop/health").catch(() => null) : null,
+			wantReports
+				? api(null, "/api/bugdrop" + (cursor ? "?cursor=" + encodeURIComponent(cursor) : "")).catch(() => null)
+				: null,
+		]).then(([counts, reports]) => {
+			if (!valid()) return;
+			health = counts;
+			bugs = tab === "Bugdrop" && showReports && Array.isArray(reports?.items) ? reports : null;
+			bugsLoading = false;
+			if (tab === "Bugdrop") draw();
+		});
 		await Promise.all([sales, feedback]);
 	}
 	function draw() {
@@ -436,6 +442,24 @@ function desk() {
 			}
 		} else if (tab === "Bugdrop") {
 			make("h2", "Private feedback", box);
+			if (health) {
+				show(grid, "Pending reports", health.pending);
+				show(grid, "Archived reports", health.archived);
+				show(grid, "Triage delivered", health.triage.delivered);
+				show(grid, "Retry", health.triage.retry);
+				show(grid, "Needs attention", health.triage.attention);
+				show(grid, "Scheduled", health.triage.scheduled);
+				show(grid, "Triage disabled", health.triage.disabled);
+				show(grid, "Triage attempts", health.attempts);
+				make("p", health.triageEnabled ? "Triage configured." : "Triage not configured.", box);
+				make("p", "Retained reports only. Real versus synthetic origin is unknown. Counts do not prove delivery.", box, "muted");
+			} else make("p", "Queue health unavailable. Counts are unknown.", box);
+			btn(box, showReports ? "Hide pending reports" : "Open pending reports", async () => {
+				showReports = !showReports;
+				bugCursor = "";
+				await load();
+			});
+			if (!showReports) return;
 			if (!bugs)
 				make(
 					"p",
@@ -445,7 +469,7 @@ function desk() {
 			else {
 				show(
 					grid,
-					bugs.more || bugCursor ? "Reports on this page" : "Pending reports",
+					"Reports on this page",
 					bugs.items.length,
 				);
 				for (const x of bugs.items.filter((x) =>
@@ -591,8 +615,13 @@ function desk() {
 		"Work orders",
 	])
 		btn(nav, label, () => {
+			if (tab === label) return;
 			tab = label;
 			$("input").value = "";
+			showReports = false;
+			bugCursor = "";
+			bugs = undefined;
+			if (tab === "Bugdrop") return load();
 			draw();
 		});
 	$("input").oninput = draw;

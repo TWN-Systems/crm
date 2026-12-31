@@ -143,6 +143,31 @@ async function serve(req, env) {
 		const target = url.origin + "/api/" + own + "/sales";
 		return route(new Request(target, req), env, email);
 	}
+	if (own && url.pathname === "/api/bugdrop/health") {
+		if (url.search) return deny(400);
+		if (req.method !== "GET") return deny(405);
+		if (!env.BUGDROP) return deny(503);
+		try {
+			const response = await env.BUGDROP.fetch(
+				"https://crm-review.internal/" + own + "/health",
+				{ method: "GET", headers: { "X-CRM-Assertion": req.headers.get("cf-access-jwt-assertion") } },
+			);
+			if (response.status !== 200) return deny(response.status === 429 ? 429 : response.status === 403 ? 403 : 503);
+			const d = JSON.parse(await (await read(response, 4096)).text());
+			const count = (n, max = 256) => Number.isSafeInteger(n) && n >= 0 && n <= max;
+			const states = ["attention", "delivered", "disabled", "retry", "scheduled"];
+			if (!d || Object.keys(d).sort().join(",") !== "archived,attempts,origin,pending,schemaVersion,site,triage,triageEnabled,window" ||
+				d.site !== own || d.schemaVersion !== 1 || d.origin !== "unknown" || d.window !== "retained-inventory" ||
+				typeof d.triageEnabled !== "boolean" || !count(d.pending) || !count(d.archived) || !count(d.attempts, 1280) ||
+				!d.triage || Object.keys(d.triage).sort().join(",") !== states.join(",") ||
+				!states.every(k => count(d.triage[k])) || states.reduce((sum, k) => sum + d.triage[k], 0) !== d.pending)
+				return deny(503);
+			const { delivered, retry, attention, disabled, scheduled } = d.triage;
+			if (d.attempts < delivered + retry + 5 * attention || d.attempts > 5 * (delivered + attention) + 4 * retry ||
+				(d.triageEnabled ? disabled !== 0 : scheduled !== 0)) return deny(503);
+			return Response.json(d);
+		} catch { return deny(503); }
+	}
     const bug = url.pathname.match(/^\/api\/bugdrop(?:\/([a-f0-9]{64})(?:\/(archive))?)?$/);
     if (own && bug) {
         if(!env.BUGDROP)return deny(503);
