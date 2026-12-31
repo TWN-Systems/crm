@@ -41,3 +41,5 @@ test("real MCP router relays count-only to distinct brand path",async()=>{
  const r=await req("/mcp",init,"mcp-fixture");assert.equal(r.status,200);const m=await r.json();assert.equal(m.result.isError,false);assert.equal(JSON.parse(m.result.content[0].text).site,brand);assert.equal(sent.at(-1)[0],"https://crm-review.internal/"+brand+"/mcp-health");assert.equal(sent.at(-1)[1].headers["X-CRM-Assertion"],"mcp-fixture");
  }env.CRM_BRAND="tascloud";env.CRM_HOST="crm.tasmanian.cloud";
 });
+
+test("shared MCP and dashboard audience fails closed",async()=>{env.ACCESS_AUD=env.MCP_AUD;try{assert.equal((await req("/api/bugdrop/health",{},env.MCP_AUD)).status,503);}finally{delete env.ACCESS_AUD;}});

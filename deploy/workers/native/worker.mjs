@@ -133,6 +133,7 @@ async function serve(req, env) {
 	const own = env.CRM_BRAND;
 	if (own && !["webfold", "tascloud"].includes(own)) return deny();
 	const mcp = url.pathname === "/mcp";
+	if (env.MCP_AUD && env.MCP_AUD === env.ACCESS_AUD) return deny(503);
 	if (mcp && (!own || !env.MCP_AUD)) return deny(404);
 	const email = await authorize(
 		req,
