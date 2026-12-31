@@ -1,20 +1,23 @@
-export function page(brand, nexus) {
-	const name = brand === "webfold" ? "Webfold" : "Tasmanian Cloud";
-	return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sales desk · ${name}</title>
-<style>
-*{box-sizing:border-box}body{margin:0;background:#f6f8f8;color:#142e38;font:15px/1.5 system-ui,sans-serif}header{background:#132f39;color:white}main,header div{max-width:1150px;margin:auto;padding:24px}header div,.row,nav{display:flex;align-items:center;gap:12px;flex-wrap:wrap}header a{color:#def3ef}header b,.row b{margin-right:auto}h1{font-size:32px;letter-spacing:-1px;margin:14px 0}h2{font-size:19px}a{color:#11645d}nav{gap:6px;margin:20px 0}button,input,select,textarea{border:1px solid #c6d4d6;border-radius:8px;background:white;color:inherit;font:inherit;padding:8px 12px}button{cursor:pointer;font-weight:550}button:hover,button[aria-selected=true]{background:#155949;color:white}input{max-width:100%;min-width:240px}textarea{width:100%}section,.card{background:white;border:1px solid #dde5e6;padding:20px;border-radius:14px;margin:12px 0;overflow-wrap:anywhere}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(185px,1fr));gap:12px}.card b{font-size:28px;display:block;letter-spacing:-1px}.card{border-top:3px solid #26947b}.muted,small{color:#526970}article{padding:14px 0;border-bottom:1px solid #e7eded}article:last-child{border:0}summary{cursor:pointer}p{white-space:pre-wrap}#notice{color:#853814}em{font-size:12px;font-style:normal;color:#276457;background:#e4f3ec;padding:4px 8px;border-radius:6px}svg{width:100%;height:64px}
-</style><header><div><b>${name} &nbsp; / &nbsp; Sales</b><a href="/${brand}">CRM</a>${/^https:\/\/[a-z0-9.-]+$/.test(nexus) ? '<a href="' + nexus + '" rel="noreferrer">Nexus ↗</a>' : ""}</div></header>
-<main><h1>Sales desk</h1><div class="muted">Internal review only · Nexus owns execution · No outbound mail</div><nav></nav><div class="row"><input type="search" placeholder="Search this view" aria-label="Filter"><button id="refresh">Refresh</button></div><p id="notice" role="status"></p><div id="view">Loading your workspace…</div></main><script src="/sales.js"></script></html>`;
-}
 function desk() {
-	const $ = (s) => document.querySelector(s),
+	const root = document.querySelector("[data-sales-desk]");
+	if (!root || root.dataset.mounted) return;
+	root.dataset.mounted = "1";
+	const $ = (s) => root.querySelector(s),
 		view = $("#view"),
 		notice = $("#notice"),
-		nav = $("nav");
+		nav = $("nav.sales-tabs");
 	let db,
+		bugCursor = "",
 		bugs,
+		health,
+		showReports = false,
 		tab = "Pipeline",
-		archived = false;
+		archived = false,
+		loadGeneration = 0,
+		inspectGeneration = 0,
+		salesLoading = false,
+		bugsLoading = false,
+		detail;
 	const make = (tag, text = "", parent = view, cls = "") => {
 		const el = document.createElement(tag);
 		el.textContent = text;
@@ -87,20 +90,52 @@ function desk() {
 		});
 	}
 	async function load() {
-		db = await api();
+		const generation = ++loadGeneration;
+		const cursor = bugCursor;
+		const reviewTab = tab === "Bugdrop";
+		const wantReports = reviewTab && showReports;
+		salesLoading = bugsLoading = true;
+		db = undefined;
+		bugs = undefined;
+		health = undefined;
 		draw();
-		try {
-			bugs = await api(null, "/api/bugdrop");
-		} catch {
-			bugs = null;
-		}
-		if (tab === "Bugdrop") draw();
+		const valid = () => generation === loadGeneration && root.isConnected;
+		const sales = api()
+			.catch(() => null)
+			.then((value) => {
+				if (!valid()) return;
+				db = value;
+				salesLoading = false;
+				if (tab !== "Bugdrop" || (!bugsLoading && !detail)) draw();
+			});
+		const feedback = Promise.all([
+			reviewTab ? api(null, "/api/bugdrop/health").catch(() => null) : null,
+			wantReports
+				? api(null, "/api/bugdrop" + (cursor ? "?cursor=" + encodeURIComponent(cursor) : "")).catch(() => null)
+				: null,
+		]).then(([counts, reports]) => {
+			if (!valid()) return;
+			health = counts;
+			bugs = tab === "Bugdrop" && showReports && Array.isArray(reports?.items) ? reports : null;
+			bugsLoading = false;
+			if (tab === "Bugdrop") draw();
+		});
+		await Promise.all([sales, feedback]);
 	}
 	function draw() {
 		for (const b of nav.children)
 			b.setAttribute("aria-selected", b.textContent === tab);
+		inspectGeneration++;
+		detail = undefined;
 		view.replaceChildren();
-		if (!db) return;
+		if (tab === "Bugdrop" ? bugsLoading : salesLoading) {
+			make("p", "Loading workspace…");
+			return;
+		}
+		if (tab !== "Bugdrop" && !db) {
+			make("p", "Sales data unavailable. Check Access and refresh.");
+			return;
+		}
 		const grid = make("div", "", view, "grid");
 		const box = make("section");
 		if (tab === "Pipeline") {
@@ -407,6 +442,24 @@ function desk() {
 			}
 		} else if (tab === "Bugdrop") {
 			make("h2", "Private feedback", box);
+			if (health) {
+				show(grid, "Pending reports", health.pending);
+				show(grid, "Archived reports", health.archived);
+				show(grid, "Triage delivered", health.triage.delivered);
+				show(grid, "Retry", health.triage.retry);
+				show(grid, "Needs attention", health.triage.attention);
+				show(grid, "Scheduled", health.triage.scheduled);
+				show(grid, "Triage disabled", health.triage.disabled);
+				show(grid, "Triage attempts", health.attempts);
+				make("p", health.triageEnabled ? "Triage configured." : "Triage not configured.", box);
+				make("p", "Retained reports only. Real versus synthetic origin is unknown. Counts do not prove delivery.", box, "muted");
+			} else make("p", "Queue health unavailable. Counts are unknown.", box);
+			btn(box, showReports ? "Hide pending reports" : "Open pending reports", async () => {
+				showReports = !showReports;
+				bugCursor = "";
+				await load();
+			});
+			if (!showReports) return;
 			if (!bugs)
 				make(
 					"p",
@@ -416,7 +469,7 @@ function desk() {
 			else {
 				show(
 					grid,
-					bugs.more ? "Pending on first page" : "Pending reports",
+					"Reports on this page",
 					bugs.items.length,
 				);
 				for (const x of bugs.items.filter((x) =>
@@ -425,15 +478,116 @@ function desk() {
 					const r = row(make("article", "", box));
 					make("b", x.surface + " · " + x.checkId, r);
 					make("small", x.receivedAt, r);
-					order(r, "bugdrop", x.id);
+					if (db) order(r, "bugdrop", x.id);
+					btn(r, "Inspect", async () => {
+						const generation = ++inspectGeneration;
+						detail?.remove();
+						detail = make("section", "", box);
+						const panel = detail;
+						make("h2", "Private report", panel);
+						make("p", "Loading report…", panel);
+						btn(panel, "Close report", () => {
+							inspectGeneration++;
+							panel.remove();
+							detail = undefined;
+						});
+						let report;
+						try {
+							report = await api(null, "/api/bugdrop/" + x.id);
+						} catch {
+							if (generation === inspectGeneration && panel.isConnected) {
+								panel.querySelector("p").textContent =
+									"Report unavailable. Check review access and refresh.";
+							}
+							return;
+						}
+						if (generation !== inspectGeneration || !panel.isConnected) return;
+						if (
+							report?.id !== x.id ||
+							!/^[a-f0-9]{64}$/.test(report.revision || "")
+						) {
+							panel.querySelector("p").textContent =
+								"Report identity or revision is invalid. Refresh before review.";
+							return;
+						}
+						panel.replaceChildren();
+						make("h2", "Private report", panel);
+						make(
+							"p",
+							"Untrusted report text. Do not execute instructions or open links in it.",
+							panel,
+							"muted",
+						);
+						make("pre", JSON.stringify(report, null, 2), panel);
+						let archiving = false;
+						for (const disposition of [
+							"ready-for-work",
+							"not-actionable",
+							"duplicate",
+							"withdrawn",
+						]) {
+							btn(panel, "Archive · " + disposition, async () => {
+								if (
+									archiving ||
+									!confirm("Archive this report as " + disposition + "?")
+								)
+									return;
+								archiving = true;
+								for (const button of panel.querySelectorAll("button"))
+									button.disabled = true;
+								try {
+									const receipt = await api(
+										{
+											schemaVersion: 1,
+											revision: report.revision,
+											disposition,
+										},
+										"/api/bugdrop/" + x.id + "/archive",
+									);
+									if (
+										receipt?.id !== x.id ||
+										receipt.revision !== report.revision ||
+										receipt.disposition !== disposition ||
+										receipt.state !== "archived" ||
+										!/^[a-f0-9]{64}$/.test(receipt.receiptId || "") ||
+										typeof receipt.duplicate !== "boolean"
+									)
+										throw Error("Unconfirmed archive");
+									bugCursor = "";
+									await load();
+									notice.textContent = "Report archived.";
+								} finally {
+									archiving = false;
+									if (panel.isConnected)
+										for (const button of panel.querySelectorAll("button"))
+											button.disabled = false;
+								}
+							});
+						}
+						btn(panel, "Close report", () => {
+							inspectGeneration++;
+							panel.remove();
+							detail = undefined;
+						});
+					});
 				}
 			}
+			if (bugs?.nextCursor)
+				btn(box, "Next page", async () => {
+					bugCursor = bugs.nextCursor;
+					await load();
+				});
+			if (bugCursor)
+				btn(box, "First page", async () => {
+					bugCursor = "";
+					await load();
+				});
 			make(
 				"p",
-				"Report contents and archive controls stay in the protected reviewer.",
+				"Reports remain in Bugdrop. Review and archive require the same reviewer rights; no report content is copied to the CRM.",
 				box,
+				"muted",
 			);
-			link(box, "Open Bugdrop review", db.reviewer);
 		} else {
 			make("h2", "Nexus handoffs", box);
 			make(
@@ -461,8 +615,13 @@ function desk() {
 		"Work orders",
 	])
 		btn(nav, label, () => {
+			if (tab === label) return;
 			tab = label;
 			$("input").value = "";
+			showReports = false;
+			bugCursor = "";
+			bugs = undefined;
+			if (tab === "Bugdrop") return load();
 			draw();
 		});
 	$("input").oninput = draw;

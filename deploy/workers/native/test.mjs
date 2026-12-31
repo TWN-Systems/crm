@@ -94,7 +94,14 @@ test("Original tables and dashboard read isolated SQLite records through Rust", 
 });
 test("Both original workspaces serve protected Next.js pages", async () => {
 	for (const brand of ["webfold", "tascloud"]) {
-		for (const path of ["", "/companies", "/contacts", "/deals", "/settings"]) {
+		for (const path of [
+			"",
+			"/companies",
+			"/contacts",
+			"/deals",
+			"/settings",
+			"/sales",
+		]) {
 			const r = await send("/" + brand + path);
 			assert.equal(r.status, 200);
 			const html = await r.text();

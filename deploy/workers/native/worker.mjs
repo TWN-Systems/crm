@@ -1,5 +1,5 @@
 import { github } from "./sales.js";
-import { page, client } from "./sales-ui.js";
+import { client } from "./sales-ui.js";
 import { serveMcp } from "./mcp.js";
 import { authorize, route, read } from "../storage.js";
 import { OPEN_DEAL_STAGES } from "../../../packages/db/src/deal-stage.ts";
@@ -104,19 +104,43 @@ async function rpc(req, env, email, url, brand, procedures) {
 	}
 	return Response.json(results);
 }
+async function bugdropHealth(req, env, own, mcp) {
+	if (!env.BUGDROP) return deny(503);
+	try {
+		const response = await env.BUGDROP.fetch(
+			"https://crm-review.internal/" + own + (mcp ? "/mcp-health" : "/health"),
+			{ method: "GET", headers: { "X-CRM-Assertion": req.headers.get("cf-access-jwt-assertion") } },
+		);
+		if (response.status !== 200) return deny(response.status === 429 ? 429 : response.status === 403 ? 403 : 503);
+		const d = JSON.parse(await (await read(response, 4096)).text());
+		const count = (n, max = 256) => Number.isSafeInteger(n) && n >= 0 && n <= max;
+		const states = ["attention", "delivered", "disabled", "retry", "scheduled"];
+		if (!d || Object.keys(d).sort().join(",") !== "archived,attempts,origin,pending,schemaVersion,site,triage,triageEnabled,window" ||
+			d.site !== own || d.schemaVersion !== 1 || d.origin !== "unknown" || d.window !== "retained-inventory" ||
+			typeof d.triageEnabled !== "boolean" || !count(d.pending) || !count(d.archived) || !count(d.attempts, 1280) ||
+			!d.triage || Object.keys(d.triage).sort().join(",") !== states.join(",") ||
+			!states.every(k => count(d.triage[k])) || states.reduce((sum, k) => sum + d.triage[k], 0) !== d.pending)
+			return deny(503);
+		const { delivered, retry, attention, disabled, scheduled } = d.triage;
+		if (d.attempts < delivered + retry + 5 * attention || d.attempts > 5 * (delivered + attention) + 4 * retry ||
+			(d.triageEnabled ? disabled !== 0 : scheduled !== 0)) return deny(503);
+		return Response.json(d);
+	} catch { return deny(503); }
+}
 async function serve(req, env) {
 	const url = new URL(req.url);
 	if (url.origin !== "https://" + env.CRM_HOST) return deny();
 	const own = env.CRM_BRAND;
 	if (own && !["webfold", "tascloud"].includes(own)) return deny();
 	const mcp = url.pathname === "/mcp";
+	if (env.MCP_AUD && env.MCP_AUD === env.ACCESS_AUD) return deny(503);
 	if (mcp && (!own || !env.MCP_AUD)) return deny(404);
 	const email = await authorize(
 		req,
 		mcp ? { ...env, ACCESS_AUD: env.MCP_AUD } : env,
 	);
 	if (!email) return deny();
-	if (mcp) return serveMcp(req, env, email);
+	if (mcp) return serveMcp(req, env, email, () => bugdropHealth(req, env, own, true));
 	if (env.LEGACY)
 		env = { ...env, snapshotProof: req.headers.get("cf-access-jwt-assertion") };
 	if (
@@ -134,9 +158,7 @@ async function serve(req, env) {
 		return Response.json((await r.json()).migration ?? { verified: false });
 	}
 	if (own && req.method === "GET" && url.pathname === "/sales")
-		return new Response(page(own, env.NEXUS_HOME), {
-			headers: { "content-type": "text/html; charset=utf-8" },
-		});
+		return Response.redirect(url.origin + "/" + own + "/sales", 302);
 	if (own && req.method === "GET" && url.pathname === "/sales.js")
 		return new Response(client, {
 			headers: { "content-type": "text/javascript; charset=utf-8" },
@@ -145,19 +167,27 @@ async function serve(req, env) {
 		const target = url.origin + "/api/" + own + "/sales";
 		return route(new Request(target, req), env, email);
 	}
-	if (own && req.method === "GET" && url.pathname === "/api/bugdrop") {
-		if (!env.BUGDROP) return deny(503);
-		const response = await env.BUGDROP.fetch(
-			"https://crm-review.internal/" + own,
-			{
-				headers: {
-					"X-CRM-Assertion": req.headers.get("cf-access-jwt-assertion"),
-				},
-			},
-		);
-		if (!response.ok) return deny(response.status);
-		return Response.json(await response.json());
+	if (own && url.pathname === "/api/bugdrop/health") {
+		if (url.search) return deny(400);
+		if (req.method !== "GET") return deny(405);
+		return bugdropHealth(req, env, own, false);
 	}
+    const bug = url.pathname.match(/^\/api\/bugdrop(?:\/([a-f0-9]{64})(?:\/(archive))?)?$/);
+    if (own && bug) {
+        if(!env.BUGDROP)return deny(503);
+        const [,id,action]=bug;
+        if(url.search&&(id||!/^\?cursor=[a-f0-9]{64}$/.test(url.search)))return deny(400);
+        let body;
+        if(action){
+            if(req.method!=="POST"||req.headers.get("origin")!==url.origin||req.headers.get("x-crm-action")!=="write"||req.headers.get("content-type")!=="application/json")return deny();
+            try{body=await (await read(req,1024)).text();JSON.parse(body)}catch{return deny(400)}
+        }else if(req.method!=="GET")return deny(405);
+        const response=await env.BUGDROP.fetch("https://crm-review.internal/"+own+(id?"/"+id:"")+(action?"/"+action:"")+url.search,{
+            method:action?"POST":"GET",headers:{"X-CRM-Assertion":req.headers.get("cf-access-jwt-assertion"),...(action?{"Content-Type":"application/json","X-CRM-Action":"write","Origin":url.origin}:{})},body
+        });
+        if(!response.ok)return deny(response.status);
+        return Response.json(await response.json());
+    }
 	if (own) {
 		const pathBrand = url.pathname.match(
 			/^\/(?:api\/(?:trpc\/)?)?(webfold|tascloud)(?:[./]|$)/,
@@ -260,11 +290,7 @@ export default {
 			const nonce = crypto.randomUUID();
 			scripts = " 'nonce-" + nonce + "'";
 			let html = await r.text();
-			if (env.CRM_BRAND && new URL(req.url).pathname !== "/sales")
-				html = html.replace(
-					"</body>",
-					'<script>addEventListener("load",()=>{const a=document.createElement("a");a.href="/sales";a.textContent="Sales desk ↗";a.style.cssText="position:fixed;bottom:18px;right:20px;color:white;background:#193b47;padding:9px 16px;font:600 14px system-ui;border-radius:8px;z-index:35";document.body.append(a)})</script></body>',
-				);
+
 			body = html.replaceAll("<script", '<script nonce="' + nonce + '"');
 			for (const name of ["content-length", "etag", "content-encoding"])
 				headers.delete(name);
@@ -278,3 +304,4 @@ export default {
 		return new Response(body, { status: r.status, headers });
 	},
 };
+

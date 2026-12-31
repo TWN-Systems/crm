@@ -227,7 +227,19 @@ test("separate hosts, migration, owner proof and read-only MCP", async () => {
 					check,
 				);
 			}
-			assert.equal((await send(brand, "/sales")).status, 200);
+			const salesRedirect = await send(brand, "/sales");
+			assert.equal(salesRedirect.status, 302);
+			assert.equal(
+				salesRedirect.headers.get("location"),
+				"https://" + brand + ".example.org/" + brand + "/sales",
+			);
+			assert.equal((await send(brand, "/" + other + "/sales")).status, 404);
+			const salesScript = await send(brand, "/sales.js");
+			assert.equal(salesScript.status, 200);
+			assert.equal(
+				salesScript.headers.get("cache-control"),
+				"private, no-store",
+			);
 			const msg = {
 				id: "example",
 				message_id: "example",
