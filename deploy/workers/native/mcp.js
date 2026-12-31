@@ -17,7 +17,7 @@ const fields = {
 	workspace_counts: ["Count active records without customer details", {}],
 };
 
-export async function serveMcp(req, env, email) {
+export async function serveMcp(req, env, email, bugdropHealth) {
 	if (req.method !== "POST") return new Response(null, { status: 405 });
 	if (
 		req.headers.has("origin") &&
@@ -41,6 +41,9 @@ export async function serveMcp(req, env, email) {
 			{ headers: { "Cache-Control": "private, no-store" } },
 		);
 	const brand = env.CRM_BRAND;
+	const availableFields = env.BUGDROP && typeof bugdropHealth === "function"
+		? { ...fields, bugdrop_queue_health: ["Read retained feedback counts and triage state; origin unknown, no report content", {}] }
+		: fields;
 	if (call.method === "initialize") {
 		const requested = call.params?.protocolVersion;
 		return reply({
@@ -56,7 +59,7 @@ export async function serveMcp(req, env, email) {
 	if (call.method === "ping") return reply({});
 	if (call.method === "tools/list")
 		return reply({
-			tools: Object.entries(fields).map(
+			tools: Object.entries(availableFields).map(
 				([name, [description, properties]]) => ({
 					name,
 					description: brand + " " + description,
@@ -80,10 +83,10 @@ export async function serveMcp(req, env, email) {
 	const args = call.params?.arguments ?? {};
 	if (
 		typeof name !== "string" ||
-		!Object.hasOwn(fields, name) ||
+		!Object.hasOwn(availableFields, name) ||
 		typeof args !== "object" ||
 		Array.isArray(args) ||
-		Object.keys(args).some((k) => !Object.hasOwn(fields[name][1], k)) ||
+		Object.keys(args).some((k) => !Object.hasOwn(availableFields[name][1], k)) ||
 		(name === "read_review" &&
 			(typeof args.job !== "string" || !/^[0-9a-f-]{36}$/.test(args.job)))
 	)
@@ -114,6 +117,13 @@ export async function serveMcp(req, env, email) {
 			});
 	const result = (text, isError = false) =>
 		reply({ content: [{ type: "text", text }], isError });
+	if (name === "bugdrop_queue_health") {
+		try {
+			const response = await bugdropHealth();
+			if (!response.ok) return result("Bugdrop queue health unavailable; counts unknown.", true);
+			return result(JSON.stringify(await response.json()));
+		} catch { return result("Bugdrop queue health unavailable; counts unknown.", true); }
+	}
 	const res = await route(request, env, email);
 	if (name === "workspace_status") {
 		const pending = brand === "tascloud" && env.LEGACY && res.status === 503;
